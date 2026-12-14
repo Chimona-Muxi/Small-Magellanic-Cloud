@@ -275,6 +275,19 @@ const copy = {
     ko: "원래 Python/SymPy 프로젝트를 호출해 행렬, 선형방정식, 선형공간, 대각화, Jordan 단서, 다항식, 이차형식, 복습 주제를 처리합니다.",
     ru: "Запускает исходный проект Python/SymPy для матриц, линейных систем, пространств, диагонализации, подсказок Jordan, многочленов, квадратичных форм и повторения."
   },
+  "study.roth.title": {
+    "zh-CN": "Roth 定理", "zh-TW": "Roth 定理", en: "Roth’s theorem", fr: "Théorème de Roth",
+    ja: "ロスの定理", ko: "로스 정리", ru: "Теорема Рота"
+  },
+  "study.roth.copy": {
+    "zh-CN": "从傅里叶计数到密度增量，逐步推导三项等差数列定理。中文交互课件。",
+    "zh-TW": "從傅立葉計數到密度增量，逐步推導三項等差數列定理。中文互動課件。",
+    en: "Interactive proof in Chinese, from Fourier counting to a density increment for three-term progressions.",
+    fr: "Preuve interactive en chinois, du comptage de Fourier à l’accroissement de densité pour les progressions de trois termes.",
+    ja: "フーリエ解析による計数から密度増加まで、3 項等差数列の証明をたどる中国語の対話型教材。",
+    ko: "푸리에 분석을 이용한 계수에서 밀도 증가까지 세 항 등차수열 정리의 증명을 다루는 중국어 대화형 강의.",
+    ru: "Интерактивное доказательство на китайском языке. От подсчёта прогрессий длины три до приращения плотности."
+  },
   "study.analysis.title": {
     "zh-CN": "数学分析学习辅助器",
     "zh-TW": "數學分析學習輔助器",

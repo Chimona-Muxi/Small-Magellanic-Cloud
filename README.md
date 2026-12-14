@@ -19,6 +19,7 @@ Small Magellanic Cloud 是张墨霖的个人网站：一个把日常、学习工
 | `/study/padic/downloads/` | p进数转换器安装器下载 | 已启用 |
 | `/study/padic/web/` | 浏览器版 p进数转换器 | 已启用 |
 | `/study/algebra/` | 高等代数学习辅助器 | 已启用 |
+| `/study/roth/` | Roth 定理交互课件（中文） | 已实现 |
 | `/study/analysis/` | 数学分析学习辅助器 | 已启用 |
 | `/private/` | 私人空间 | 已启用 |
 
