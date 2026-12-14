@@ -1,15 +1,20 @@
+import { draw, change } from "./labs.mjs";
 import { proof } from "./proof-data.mjs";
 import { titles, examples, reasons } from "./lesson.mjs";
-import { draw } from "./labs.mjs";
+import { units, original } from "./units.mjs";
+import { ProofStepper } from "./stepper.mjs";
 
 const view = document.getElementById("view");
 const track = document.getElementById("track");
-const hint = document.getElementById("hint");
+
 const keys = Object.keys(titles);
 const escapeHTML = text => text.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
-const math = (tex, displayMode=false) => katex.renderToString(tex,{
+const math = (tex, displayMode=false) => {try { return katex.renderToString(tex,{
   displayMode, strict:"ignore", throwOnError:true, trust:false
-});
+}); } catch(error) {
+  console.error("KaTeX",tex,error);
+  return '<span class="math-error">'+escapeHTML(tex)+'</span>';
+}};
 const raw = String.raw;
 const references = new Set([
   ...Object.values(proof).flat().map(s=>s.id),
@@ -108,25 +113,55 @@ function typeset(tex,id,index) {
 function equation(tex,id,index) {
   const tag=tex.match(/\\tag\{(\w+)\}/)?.[1];
   const why=reasons[id].split("|")[index];
-  return `<div class="equation${tag?" numbered":""}" ${tag?`id="${tag}"`:""} data-why="${escapeHTML(why)}">
+  return `<div data-original="${id}/${index}" class="equation${tag?" numbered":""}" ${tag?`id="${tag}"`:""} data-why="${escapeHTML(why)}">
     <div class="scroll" tabindex="0">${typeset(tex,id,index)}</div>
     ${tag?`<a class="number" href="#${tag}">(${tag})</a>`:""}</div>`;
 }
 
-function sectionHTML({id,name,text}) {
-  const anchor=id==="E"?"E.1":id;
-  let i=0;
-  const title=id==="E"?"":`<h3><span>${id}</span> ${prose(name)}</h3>`;
-  const body=text.split(/\n\n+/).map(t=>t.startsWith("$$") ?
-    equation(t.slice(2,-2),id,i++) : block(t,id)).join("");
-  const example=examples[anchor]?`<details class="example" data-key="${id[0]}"><summary>${examples[anchor]}</summary><div class="lab"></div></details>`:"";
-  return `<section id="${anchor}">${title}${body}${example}</section>`;
+
+function stepMath(step,id){
+  if(!step.added)return typeset(step.latex,id,step.index);
+  const rows=step.latex.replaceAll("@@",compact.matches?";;":"").split(";;");
+  return math(rows.length===1?rows[0]:raw`\begin{gathered}${rows.join(raw`\\[4pt]`)}\end{gathered}`,true);
 }
+const jump=id=>id==="E"?"E.1":id;
+const link=id=>`<a class="cite" href="#${jump(id)}">${jump(id)}</a>`;
+function stage(u,source){
+  const actions={prev:"←",next:"→",play:"播放",last:"结论",reset:"↺",full:"完整推导"};
+  const names={prev:"上一步",next:"下一步",reset:"重置",last:"直接到结论"};
+  return `<div data-unit="${u.id}" ${u.parent==="G.6"?'id="'+u.id+'"':""}>
+    <div class="context">${u.refs.map(link).join(" · ")}　→　${prose(u.goal)}</div>
+    <div class="frames" aria-live="polite">${u.steps.map((s,i)=>`<div class="frame" data-step="${s.id}" aria-hidden="${!!i}">
+      <div class="context">${i+1} / ${u.steps.length}　${s.title} · ${s.relation}</div>
+      <div class="equation"><div class="scroll" tabindex="0">${stepMath(s,u.parent)}</div></div>
+      <div>${prose(s.reason)}</div></div>`).join("")}</div>
+    <div class="actions">${Object.entries(actions).map(([key,label])=>`<button data-action="${key}" aria-label="${names[key]||label}">${label}</button>`).join("")}</div>
+    <div class="source" hidden><strong>原证</strong>${source}</div>
+    <div class="context">${prose(u.use)} ${u.next?link(u.next):""}</div></div>`;
+}
+function sectionHTML({id,name,text}){
+  let i=0;
+  const parts=text.split(/\n\n+/).map((t,n)=>`<div data-block="${id}/${n}">${t.startsWith("$$")?
+    equation(t.slice(2,-2),id,i++):block(t,id)}</div>`);
+  const body=id==="G.6"?["a","b","c"].map((key,n)=>stage(units[id+key],parts.slice(n*3,n*3+3).join(""))).join(""):
+    units[id]?stage(units[id],parts.join("")):parts.join("");
+  const title=id==="E"?"":`<h3><span>${id}</span> ${prose(name)}</h3>`;
+  const extra={
+    "A.4":'**待证目标**　在足够长的整数等差数列 $P$ 上得到局部密度至少 $\\alpha+c$，其中 $c>0$ 只依赖 $\\varepsilon$。重新编号还须保持 AP-free，才能迭代。',
+    "A.5":"由 A.4 的反设出发，先把整数关系送入群，再从频率回到整数区间。",
+    "C.3":"取自身内积得到平方模之和，恰在零函数时为零。内积不除以群阶，C2 的系数才除以 $M$。",
+    "K.5":"两项规模要求分别来自 F.3 的计数差与 I.1 的正段长。下面用 L.1 保留增量。"
+  }[id];
+  const comparison=id==="G.6"?'<div class="equation"><div class="scroll">'+math(raw`\begin{aligned}|L(g,F,F)|&\le M^2D\beta\\|L(H,g,F)|&\le M^2D\beta\sqrt\alpha\\|L(H,H,g)|&\le M^2D\alpha\beta\end{aligned}`,true)+'</div></div>':"";
+  const lab=examples[id]?`<details class="example"><summary>示例 · ${examples[id]}</summary><div class="lab"></div></details>`:"";
+  return `<section id="${jump(id)}" data-id="${id}">${title}${body}${extra?block(extra,id):""}${comparison}${lab}</section>`;
+}
+
 function chapterHTML(key) {
   const title=key==="A"?`<h1>Roth 三项等差数列定理</h1>
     <p>如果从 ${math("1")} 到 ${math("N")} 的整数中选出至少 ${math("1\\%")}，一定能找到三个等距的数吗？</p>
     <p><strong>只要 ${math("N")} 足够大，就一定能。</strong> 这里的 ${math("1\\%")} 可以换成任意预先固定的正比例。</p>`:"";
-  return `<article id="${key}">${title}<h2>${key}. ${titles[key]}</h2>${proof[key].map(sectionHTML).join("")}</article>`;
+  return `<article id="${key}">${title}<button class="chapter-toggle">展开本章</button><h2>${key}. ${titles[key]}</h2>${proof[key].map(sectionHTML).join("")}</article>`;
 }
 function appendix() {
   return `<aside id="M">${proof.M.map(({id,text},i)=>
@@ -136,57 +171,6 @@ function appendix() {
 track.innerHTML=keys.map(key=>`<a href="#${key}" aria-label="${key}. ${titles[key]}" title="${titles[key]}">${key}</a>`).join("");
 view.innerHTML=keys.map(chapterHTML).join("")+appendix();
 
-// All chapters stay mounted. Opening an example never replaces the proof.
-compact.addEventListener("change",()=>{
-  const near=[...view.querySelectorAll("section")].find(s=>s.getBoundingClientRect().bottom>90);
-  const before=near?.getBoundingClientRect().top;
-  for(const key of keys)for(const {id,text} of proof[key]) {
-    const section=document.getElementById(id==="E"?"E.1":id);
-    const tex=text.split("$$");
-    section.querySelectorAll(".equation .scroll").forEach((el,i)=>{
-      el.innerHTML=typeset(tex[2*i+1],id,i);
-    });
-  }
-  if(near)window.scrollBy(0,near.getBoundingClientRect().top-before);
-});
-const labs=[...view.querySelectorAll(".example")];
-function renderLab(details) {
-  draw(details.querySelector(".lab"),details.dataset.key);
-}
-for(const details of labs) {
-  details.addEventListener("toggle",()=>{if(details.open)renderLab(details);});
-  details.addEventListener("click",event=>{
-    if(!event.target.closest("[data-x]"))return;
-    for(const other of labs)if(other.open&&other!==details&&"BEF".includes(other.dataset.key))renderLab(other);
-  });
-}
-
-const symbols=cells(proof.M[1].text).slice(1);
-function definition(target) {
-  if(!target.matches(".mord.mathnormal"))return;
-  const key=target.closest("article")?.id;
-  const map={ε:0,ϵ:0,N:1,A:1,α:3,M:4,G:4,B:6,C:6,F:7,β:8,φ:10,S:12,H:14,g:14,L:15,D:16,θ:18,δ:19,z:20,Q:21,p:22,q:22,ℓ:23,R:24,P:27,K:34};
-  if(key==="D")map.T=13;
-  if(key==="J")Object.assign(map,{U:29,V:29});
-  if(key==="K"||key==="L")Object.assign(map,{h:30,c:19,T:31,ϕ:33,t:34});
-  const index=map[target.textContent];
-  if(Number.isInteger(index))return symbols[index].map(prose).join("　");
-}
-function explain(target) {
-  if(!hint.showPopover||target.closest("a,summary,.lab,aside"))return;
-  const info=definition(target);
-  const why=target.closest(".equation")?.dataset.why;
-  if(!info&&!why)return;
-  hint.innerHTML=info||why.split(";").map(escapeHTML).join(" → ");
-  hint.showPopover();
-  const r=target.getBoundingClientRect();
-  hint.style.left=Math.max(12,Math.min(innerWidth-hint.offsetWidth-12,r.left+r.width/2-hint.offsetWidth/2))+"px";
-  hint.style.top=(r.bottom+hint.offsetHeight+18<innerHeight?r.bottom+8:Math.max(8,r.top-hint.offsetHeight-8))+"px";
-}
-view.addEventListener("click",e=>{
-  if(!window.getSelection().isCollapsed||!e.target.closest(".katex"))return;
-  explain(e.target);
-});
 const chapters=keys.map(key=>document.getElementById(key));
 let active=-1, pending=false;
 function markChapter() {
@@ -198,32 +182,204 @@ function markChapter() {
   track.children[current].setAttribute("aria-current","location");
 }
 window.addEventListener("scroll",()=>{
-  hint.hidePopover?.();
+
   if(!pending){pending=true;requestAnimationFrame(markChapter);}
 },{passive:true});
 window.addEventListener("resize",markChapter);
-function anchor() {
-  const target=document.getElementById(location.hash.slice(1));
+
+
+const reader=document.getElementById("reader");
+const sectionsDOM=[...view.querySelectorAll("section")];
+const find=id=>document.getElementById(id);
+const players=[...document.querySelectorAll("[data-unit]")].map(el=>new ProofStepper(el,units[el.dataset.unit]));
+const owner=el=>players.find(p=>p.root===el?.closest("[data-unit]"));
+const group=el=>players.filter(p=>el.contains(p.root));
+let chosen=null;
+function nearest(elements){
+  return elements.find(el=>el.getBoundingClientRect().bottom>Math.min(innerHeight*.38,270))||elements.at(-1);
+}
+function current(){
+  const r=chosen?.root.getBoundingClientRect();
+  if(r&&r.top<innerHeight&&r.bottom>85)return chosen;
+  const s=nearest(sectionsDOM);
+  return owner(nearest([...s.querySelectorAll("[data-unit]")]));
+}
+function redraw(example){
+  const s=example.closest("section"),player=group(s)[0];
+  draw(example.querySelector(".lab"),s.dataset.id,player?.index??0);
+}
+const labs=[...view.querySelectorAll(".example")];
+for(const d of labs)d.addEventListener("toggle",()=>{if(d.open)redraw(d);});
+for(const player of players)player.onChange=()=>{
+  const s=player.root.closest("section"),example=s.querySelector(".example[open]");
+  if(example)redraw(example);
+  const chapter=s.closest("article");
+  chapter.querySelector(".chapter-toggle").textContent=group(chapter).every(p=>p.expanded)?"收起本章":"展开本章";
+  player.buttons.full.setAttribute("aria-label",player.buttons.full.textContent);
+  player.buttons.play.setAttribute("aria-label",player.buttons.play.textContent);
+};
+function refreshExamples(target){
+  if(!change(target))return;
+  const d=target.closest(".example"),selector=target.dataset.x?"[data-x='"+target.dataset.x+"']":
+    target.dataset.select?"[data-select='"+target.dataset.select+"']":"[data-set='"+target.dataset.set+"'][data-val='"+target.dataset.val+"']";
+  for(const lab of labs)if(lab.open)redraw(lab);
+  d.querySelector(selector)?.focus({preventScroll:true});
+}
+view.addEventListener("change",e=>{if(e.target.matches("select"))refreshExamples(e.target);});
+view.addEventListener("input",e=>{
+  if(!e.target.matches("input[type=range]"))return;
+  const input=e.target,lab=input.closest(".lab");
+  change(input);
+  // Preserve the native slider during a continuous pointer drag.
+  const next=document.createElement("div");
+  draw(next,"L.3",0);
+  for(const selector of ["label + p",".gauge"])lab.querySelector(selector).innerHTML=next.querySelector(selector).innerHTML;
+});
+function setExpanded(list,expand){
+  ProofStepper.stop();
+  for(const p of list)if(p.expanded!==expand)p.act("full");
+}
+function keep(el,fn){
+  const top=el?.getBoundingClientRect().top;
+  fn();
+  if(el)window.scrollBy(0,el.getBoundingClientRect().top-top);
+}
+function fullscreen(){
+  if(document.fullscreenElement)document.exitFullscreen();
+  else document.documentElement.requestFullscreen?.().catch(error=>console.warn(error.message));
+}
+const symbols=cells(proof.M[1].text).slice(1);
+const glossary={
+  A:[0,1,2,3],B:[1,2,3,4,5,6,7,8],C:[4,5,9,10,11],D:[4,7,11,12,13],
+  E:[7,8,11,12],F:[3,6,7,8,12,14],G:[8,14,15,16,17],H:[14,17,18,19,20,21,22],
+  I:[19,20,21,22,23,24,25,26,27,28],J:[14,20,26,27,29,30],K:[19,23,26,27,28,30,31,32],L:[0,3,19,23,27,33,34]
+};
+function dictionary(id){
+  const key=id[0];
+  const local={
+    "A.1":"$a,b,c$ 为整数三项，$d$ 为相邻差。",
+    "B.2":"$a,b,c$ 在原区间内。$s$ 是群公差。",
+    "C.4":"$r$ 是单位复数公比，$m$ 为整数。",
+    "G.1":"$a,b,c,u,v,w$ 先表示六个数。代入时为两组三个函数值，$s$ 是群公差。",
+    "H.2":"此处常相位 $c$ 为单位复数。后文密度增量另记为 $c$。",
+    "H.3":"$r,s$ 是抽屉中相撞的两个整数编号，$0\\le r<s\\le Q$。此处 $\\theta$ 是任意实数。",
+    "H.4":"$j$ 是从首项起走过的非负整数步数，$t$ 是实角度。",
+    "L.4":"$j$ 为反向阈值层号，$N_0(\\varepsilon)$ 为定理阈值，$N_0$ 为初始轮长度。"
+  }[id]||({
+    C:"$U,u,v$ 是群上复值函数。$k,l$ 为频率，$x$ 为整数代表元，$y,s$ 为群元素。",
+    D:"$a,b$ 为首项与公差的标准代表元，$s$ 为群公差，$k,l,j$ 是三个频率编号。",
+    G:"$k,l,j$ 为频率编号，$a,b$ 是 $y,s$ 的标准代表元。$u,v,w$ 为群上复函数。",
+    I:"$r$ 是余数行号，$j$ 为段内从零开始的步数，$a_P$ 是该段的整数首项。",
+    J:"$U,V$ 是本章的复数和。$P$ 是一个整数段，$\\mathcal P$ 是全体段的集合。",
+    L:"$a$ 为整数首项，$j$ 从一开始编号，$d$ 是新集合的正公差，$i$ 是迭代轮数。"
+  }[key]||"");
+  return `<strong>${jump(id)} · 符号</strong>${local?block(local,id):""}${table([["符号","含义与依赖"],...glossary[key].map(j=>symbols[j])])}`;
+}
+function openReader(s,why){
+  ProofStepper.stop();
+  find("local").innerHTML=(why?"<p>"+prose(why.replaceAll(";"," → "))+"</p>":"")+dictionary(s.dataset.id);
+  if(!find("appendices").children.length){
+    for(const item of find("M").children){
+      const copy=item.cloneNode(true);
+      copy.removeAttribute("id");
+      copy.open=false;
+      find("appendices").append(copy);
+    }
+  }
+  reader.showModal();
+  reader.scrollTop=0;
+}
+find("more").onclick=()=>openReader(chosen&&current()===chosen?chosen.root.closest("section"):nearest(sectionsDOM));
+find("speed").onchange=e=>{ProofStepper.stop();ProofStepper.delay=+e.target.value;};
+find("screen").onclick=()=>{reader.close();fullscreen();};
+for(const key of ["readAll","collapse"])find(key).onclick=()=>{
+  reader.close();
+  keep(current()?.root||nearest(sectionsDOM),()=>setExpanded(players,key==="readAll"));
+};
+for(const [i,li] of [...document.querySelectorAll(".route li")].entries()){
+  const id=["A.4","D.2","F.1","G5","H4","J2","K5","L.4"][i];
+  if(id)li.insertAdjacentHTML("afterbegin",link(id)+"　");
+}
+view.addEventListener("focusin",e=>{if(owner(e.target))chosen=owner(e.target);});
+view.addEventListener("click",e=>{
+  const el=e.target;
+  const p=owner(el);
+  if(p)chosen=p;
+  if(el.closest(".chapter-toggle")){
+    const list=group(el.closest("article"));
+    setExpanded(list,!list.every(p=>p.expanded));
+  }else if(el.closest("[data-action]")){
+    const action=el.closest("[data-action]").dataset.action;
+    const was=p.expanded;
+    p.act(action);
+    if(was&&!p.expanded)p.root.scrollIntoView({block:"start"});
+  }else if(el.closest(".lab button"))refreshExamples(el.closest("button"));
+  else if(el.closest("section .katex")&&!el.closest("a,summary,.lab")&&window.getSelection().isCollapsed)
+    openReader(el.closest("section"),el.closest("[data-why]")?.dataset.why);
+});
+document.addEventListener("keydown",e=>{
+  if(reader.open||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||e.defaultPrevented)return;
+  const el=e.target,key=e.key.toLowerCase();
+  if(el.closest("input,select,textarea,[contenteditable],.lab,summary"))return;
+  if(key==="enter"&&el.matches("section .equation .scroll"))return openReader(el.closest("section"),el.closest("[data-why]")?.dataset.why);
+  if(el.closest(".scroll")&&key.startsWith("arrow"))return;
+  if(key===" "&&el.closest("button:not([data-action]),a"))return;
+  if(key==="f"&&!e.repeat)return fullscreen();
+  const p=current();
+  if(key==="escape"){
+    ProofStepper.stop();
+    if(p?.expanded){p.act("full");p.root.scrollIntoView({block:"start"});}
+    else if(document.fullscreenElement)document.exitFullscreen();
+    return;
+  }
+  const action={arrowleft:"prev",arrowright:"next"," ":"play",a:"full"}[key];
+  if(!p||!action||e.repeat&&["full","play"].includes(action))return;
+  e.preventDefault();
+  chosen=p;
+  p.act(action);
+  if(action==="full"&&!p.expanded)p.root.scrollIntoView({block:"start"});
+});
+function anchor(){
+  ProofStepper.stop();
+  const target=find(location.hash.slice(1));
+  chosen=owner(target)||group(target||document.body)[0]||null;
   if(target?.matches("details"))target.open=true;
-  if(target)target.scrollIntoView({block:"start",behavior:"instant"});
+  if(chosen&&target?.closest(".source")&&!chosen.expanded)chosen.act("full");
+  target?.scrollIntoView({block:"start",behavior:"instant"});
   markChapter();
 }
-window.addEventListener("hashchange",anchor);
+history.scrollRestoration="manual";
+document.addEventListener("click",e=>{
+  const a=e.target.closest('a[href^="#"]');
+  if(!a||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+  e.preventDefault();
+  if(reader.open)reader.close();
+  const p=current();
+  history.replaceState({y:scrollY,unit:p?.unit.id,expanded:p?.expanded,offset:p?.root.getBoundingClientRect().top},"");
+  history.pushState(null,"",a.hash);
+  anchor();
+});
+window.addEventListener("popstate",e=>{
+  if(!e.state)return anchor();
+  ProofStepper.stop();
+  chosen=players.find(p=>p.unit.id===e.state.unit);
+  if(chosen){
+    if(chosen.expanded!==e.state.expanded)chosen.act("full");
+    scrollBy(0,chosen.root.getBoundingClientRect().top-e.state.offset);
+  }
+  else scrollTo(0,e.state.y);
+  markChapter();
+});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)ProofStepper.stop();});
+window.addEventListener("pagehide",()=>ProofStepper.stop());
+compact.addEventListener("change",()=>keep(nearest(sectionsDOM),()=>{
+  for(const el of document.querySelectorAll("[data-original]")){
+    const [id,i]=el.dataset.original.split("/");
+    el.querySelector(".scroll").innerHTML=typeset(original[id][i],id,+i);
+  }
+  for(const p of players)p.frames.forEach((frame,i)=>{
+    frame.querySelector(".scroll").innerHTML=stepMath(p.unit.steps[i],p.unit.parent);
+  });
+}));
 document.fonts.ready.then(anchor);
 markChapter();
-
-// Unobtrusive keyboard access. Native scrolling and selection remain available.
-document.addEventListener("keydown",e=>{
-  if(e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||e.target.closest("input,select,button,summary,textarea,[contenteditable]"))return;
-  if(e.key==="Enter"&&e.target.matches(".equation .scroll"))return explain(e.target);
-  if(e.key==="f"&&!e.repeat){
-    if(document.fullscreenElement)document.exitFullscreen();
-    else document.documentElement.requestFullscreen?.().catch(()=>{});
-  }
-  if(e.target.closest(".scroll"))return;
-  if(e.key==="ArrowRight"||e.key==="ArrowLeft"){
-    e.preventDefault();
-    const n=active+(e.key==="ArrowRight"?1:-1);
-    track.children[n]?.click();
-  }
-});

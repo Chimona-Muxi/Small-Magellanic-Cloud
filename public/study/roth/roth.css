@@ -57,9 +57,6 @@ li{padding-left:.18em;margin:.35em 0}
 .number{position:absolute;right:0;top:50%;transform:translateY(-50%);font-size:.82em;font-variant-numeric:tabular-nums}
 .equation .katex-html,.mord.mathnormal{cursor:help}
 .equation:target .number{font-weight:650;color:var(--ink)}
-#hint{position:fixed;margin:0;inset:auto;max-width:min(25em,calc(100vw - 24px));font-size:.94rem;
-  line-height:1.7;border:1px solid var(--rule);border-radius:12px;background:var(--paper);color:var(--ink);
-  padding:12px 16px;box-shadow:0 4px 24px #0001}
 table{width:100%;border-collapse:collapse;text-align:left;font-size:.95em}
 th,td{vertical-align:top;padding:.65em .8em;border-bottom:1px solid var(--rule)}
 th:first-child,td:first-child{padding-left:0}
@@ -122,9 +119,42 @@ input{accent-color:var(--accent)}
   .scroll table{min-width:440px}
 }
 @media print{
-  header,.example,aside,#hint{display:none}
+  header,.example,aside{display:none}
   :root{--size:11pt;--paper:white;--ink:black;--sub:#555;color-scheme:light}
   main{width:100%;max-width:none;padding:0}
   h1,h2,h3{break-after:avoid}
   .equation,table{break-inside:avoid}
 }
+
+/* Proof controls share the article's type scale and theme. */
+.context,.actions{font-size:.86em;color:var(--sub);font-variant-numeric:tabular-nums}
+.frames{display:grid;grid-template-columns:minmax(0,1fr);margin-top:.8em}
+.frame{grid-area:1/1;min-width:0;display:flex;flex-direction:column}
+.frame>.equation{margin-block:auto;padding-block:1em}
+.expanded .frame{display:block}
+.frame[aria-hidden=true]{visibility:hidden;pointer-events:none}
+.expanded .frames{display:block}
+.expanded .frame,.source{margin-top:1.5em}
+.actions{display:flex;flex-wrap:wrap;align-items:center;margin:.6em 0;gap:.25em}
+.actions button,nav button,dialog button{border:0;padding:.25em .52em;background:transparent}
+.actions button:hover,nav button:hover,dialog button:hover{background:var(--wash);color:var(--ink)}
+.actions button:disabled{opacity:.4;cursor:default}
+.actions button[data-action=full]{margin-left:auto}
+[data-unit]+[data-unit]{margin-top:2em}
+@media(max-width:620px){.actions{gap:0}.actions button{padding-inline:.44em}}
+
+
+.chapter-toggle{float:right;color:var(--sub);border:0;font-size:.8em}
+#more{font-size:1em;padding-inline:.15em}
+dialog{color:var(--ink);background:var(--paper);border:1px solid var(--rule);border-radius:12px;
+  width:min(42em,94vw);max-height:85dvh;line-height:1.7;padding:1.2em}
+dialog::backdrop{background:#0003}
+dialog form{float:right}
+dialog .choice{justify-content:start;font-size:.9em}
+dialog p{color:var(--sub);font-size:.92em}
+dialog td:first-child{min-width:6em}
+html:has(dialog[open]){overflow:hidden}
+.lab table{white-space:nowrap;font-variant-numeric:tabular-nums}
+.parts .chosen,.focus-value{color:var(--accent);text-decoration:underline;text-underline-offset:.2em}
+.frame .katex{cursor:help}
+@media print{.actions,.chapter-toggle,dialog{display:none}.frames{display:block}.frame[aria-hidden=true]{visibility:visible}.source[hidden]{display:block}}

@@ -21,8 +21,13 @@ writeFileSync(join(dir, "proof-data.mjs"), "export const proof = " + JSON.string
 if (process.argv[2]) {
   const css = read("katex/katex.min.css").replace(/url\((fonts\/[^)]+)\)/g, (_,file) =>
     "url(data:font/woff2;base64," + readFileSync(join(dir,"katex",file)).toString("base64") + ")");
-  const script = ["proof-data","lesson","labs","app"].map(name =>
-    read(name+".mjs").replace(/^import .*;$/gm,"").replace(/^export /gm,"")).join("\n");
+  // Isolate each local ES module so identically named helpers stay private.
+  const script = "const modules={};\n"+["proof-data","lesson","units","model","labs","stepper","app"].map(name=>{
+    const code=read(name+".mjs");
+    const exports=[...code.matchAll(/^export (?:const|function|class) (\w+)/gm)].map(m=>m[1]);
+    const body=code.replace(/^import (\{.*\}) from "\.\/([\w-]+)\.mjs";$/gm,'const $1=modules["$2"];').replace(/^export /gm,"");
+    return 'modules["'+name+'"]=(()=>{\n'+body+'\nreturn {'+exports.join(",")+'};})();';
+  }).join("\n");
   const inline = js => "<script>" + js.replace(/<\/script/gi,"<\\/script") + "</script>";
   const html = read("index.html")
     .replace(/<link rel="stylesheet".*$/gm,"")
