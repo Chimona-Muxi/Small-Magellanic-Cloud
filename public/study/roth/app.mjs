@@ -1,7 +1,7 @@
-import { draw, change } from "./labs.mjs";
+import { render, change, dependencies } from "./labs.mjs";
 import { proof } from "./proof-data.mjs";
 import { titles, examples, reasons } from "./lesson.mjs";
-import { units, original } from "./units.mjs";
+import { units, original, bridges } from "./units.mjs";
 import { ProofStepper } from "./stepper.mjs";
 
 const view = document.getElementById("view");
@@ -119,49 +119,70 @@ function equation(tex,id,index) {
 }
 
 
-function stepMath(step,id){
-  if(!step.added)return typeset(step.latex,id,step.index);
-  const rows=step.latex.replaceAll("@@",compact.matches?";;":"").split(";;");
+function addedMath(tex){
+  const rows=tex.replaceAll("@@",compact.matches?";;":"").split(";;");
   return math(rows.length===1?rows[0]:raw`\begin{gathered}${rows.join(raw`\\[4pt]`)}\end{gathered}`,true);
+}
+function display(tex){
+  return `<div class="equation supplement"><div class="scroll" data-tex="${escapeHTML(tex)}" tabindex="0">${addedMath(tex)}</div></div>`;
 }
 const jump=id=>id==="E"?"E.1":id;
 const link=id=>`<a class="cite" href="#${jump(id)}">${jump(id)}</a>`;
-function stage(u,source){
-  const actions={prev:"←",next:"→",play:"播放",last:"结论",reset:"↺",full:"完整推导"};
+function stage(u){
+  const actions={prev:"←",next:"→",play:"播放",last:"结论",reset:"↺",full:"展开演示"};
   const names={prev:"上一步",next:"下一步",reset:"重置",last:"直接到结论"};
-  return `<div data-unit="${u.id}" ${u.parent==="G.6"?'id="'+u.id+'"':""}>
-    <div class="context">${u.refs.map(link).join(" · ")}　→　${prose(u.goal)}</div>
-    <div class="frames" aria-live="polite">${u.steps.map((s,i)=>`<div class="frame" data-step="${s.id}" aria-hidden="${!!i}">
-      <div class="context">${i+1} / ${u.steps.length}　${s.title} · ${s.relation}</div>
-      <div class="equation"><div class="scroll" tabindex="0">${stepMath(s,u.parent)}</div></div>
+  return `<details class="optional"><summary>${u.id==="G.1"?"推演乘积差":"推演两次筛选"}</summary>
+    <div data-unit="${u.id}" tabindex="-1">
+    <div class="frames" aria-live="polite">${u.steps.map((s,i)=>`<div class="frame" data-step="${u.id}.0${i+1}" aria-hidden="${!!i}">
+      <div class="context">${i+1} / ${u.steps.length}　${s.title}</div>
+      ${s.latex.map(display).join("")}
       <div>${prose(s.reason)}</div></div>`).join("")}</div>
-    <div class="actions">${Object.entries(actions).map(([key,label])=>`<button data-action="${key}" aria-label="${names[key]||label}">${label}</button>`).join("")}</div>
-    <div class="source" hidden><strong>原证</strong>${source}</div>
-    <div class="context">${prose(u.use)} ${u.next?link(u.next):""}</div></div>`;
+    <div class="actions">${Object.entries(actions).map(([key,label])=>`<button data-action="${key}" ${names[key]?'aria-label="'+names[key]+'"':""}>${label}</button>`).join("")}</div>
+    </div></details>`;
 }
 function sectionHTML({id,name,text}){
   let i=0;
-  const parts=text.split(/\n\n+/).map((t,n)=>`<div data-block="${id}/${n}">${t.startsWith("$$")?
-    equation(t.slice(2,-2),id,i++):block(t,id)}</div>`);
-  const body=id==="G.6"?["a","b","c"].map((key,n)=>stage(units[id+key],parts.slice(n*3,n*3+3).join(""))).join(""):
-    units[id]?stage(units[id],parts.join("")):parts.join("");
+  const lab=key=>`<div class="lab graphic" data-lab="${key}">${render(key)}</div>`;
+  const body=text.split(/\n\n+/).map((t,n)=>{
+    const key=id+"/"+n;
+    const primary=t.startsWith("$$")?equation(t.slice(2,-2),id,i++):block(t,id);
+    const extra=(bridges[key]||[]).map(item=>Array.isArray(item)?display(item[0]):block(item,id)).join("");
+    const insert=key==="A.3/1"?lab("density"):key==="H.2/1"?lab("weights"):key==="E/13"?lab("curve"):"";
+    return `<div data-block="${key}">${primary}</div>${extra}${insert}`;
+  }).join("");
   const title=id==="E"?"":`<h3><span>${id}</span> ${prose(name)}</h3>`;
-  const extra={
-    "A.4":'**待证目标**　在足够长的整数等差数列 $P$ 上得到局部密度至少 $\\alpha+c$，其中 $c>0$ 只依赖 $\\varepsilon$。重新编号还须保持 AP-free，才能迭代。',
-    "A.5":"由 A.4 的反设出发，先把整数关系送入群，再从频率回到整数区间。",
-    "C.3":"取自身内积得到平方模之和，恰在零函数时为零。内积不除以群阶，C2 的系数才除以 $M$。",
-    "K.5":"两项规模要求分别来自 F.3 的计数差与 I.1 的正段长。下面用 L.1 保留增量。"
-  }[id];
-  const comparison=id==="G.6"?'<div class="equation"><div class="scroll">'+math(raw`\begin{aligned}|L(g,F,F)|&\le M^2D\beta\\|L(H,g,F)|&\le M^2D\beta\sqrt\alpha\\|L(H,H,g)|&\le M^2D\alpha\beta\end{aligned}`,true)+'</div></div>':"";
-  const lab=examples[id]?`<details class="example"><summary>示例 · ${examples[id]}</summary><div class="lab"></div></details>`:"";
-  return `<section id="${jump(id)}" data-id="${id}">${title}${body}${extra?block(extra,id):""}${comparison}${lab}</section>`;
+  const experiment=examples[id]&&id!=="A.3"?lab(examples[id]):"";
+  return `<section id="${jump(id)}" data-id="${id}">${title}${body}${experiment}${units[id]?stage(units[id]):""}</section>`;
 }
 
 function chapterHTML(key) {
   const title=key==="A"?`<h1>Roth 三项等差数列定理</h1>
     <p>如果从 ${math("1")} 到 ${math("N")} 的整数中选出至少 ${math("1\\%")}，一定能找到三个等距的数吗？</p>
     <p><strong>只要 ${math("N")} 足够大，就一定能。</strong> 这里的 ${math("1\\%")} 可以换成任意预先固定的正比例。</p>`:"";
-  return `<article id="${key}">${title}<button class="chapter-toggle">展开本章</button><h2>${key}. ${titles[key]}</h2>${proof[key].map(sectionHTML).join("")}</article>`;
+  return `<article id="${key}">${title}<h2>${key}. ${titles[key]}</h2>${proof[key].map(sectionHTML).join("")}</article>`;
+}
+function outlook(){
+  return `<article id="outlook" aria-labelledby="outlook-title">
+    <h2 id="outlook-title">从三项等差数列到更广阔的数学世界</h2>
+    <p><strong>Roth 定理</strong>保证正上密度的自然数集合含有非平凡三项等差数列。能找到一百项吗？</p>
+    <p>${prose(raw`**Szemerédi 定理**　给定整数 $k\ge 3$ 和 $\varepsilon\in(0,1]$，当 $N\ge N_0(k,\varepsilon)$ 时，每个密度至少为 $\varepsilon$ 的 $A\subseteq I_N$ 都含有`)}</p>
+    ${display(raw`a,\ a+d,\ a+2d,\ \ldots,\ a+(k-1)d,\qquad @@d\in\mathbb N^+.`)}
+    <figure aria-label="等差数列定理的发展脉络">
+      <div class="lineage">
+        <strong>Roth<small>${math("k=3")}</small></strong>
+        <span>推广长度</span>
+        <strong>Szemerédi<small>任意有限 ${math("k")}</small></strong>
+        <span>转向素数</span>
+        <strong>Green–Tao<small>素数中的等差数列</small></strong>
+        <div class="recurrence"><span>对应原理</span><strong>Furstenberg<small>遍历论中的多重递归</small></strong></div>
+      </div>
+    </figure>
+    <p>${prose(raw`**无限版与遍历论**　正上密度的自然数集合含有任意长的有限等差数列。$k=3$ 就是 Roth 定理。`)}</p>
+    <p>${prose(raw`**Furstenberg 多重递归定理**　设 $T$ 保持概率测度 $\mu$。若 $\mu(E)>0$，对上述 $k$，存在 $d\in\mathbb N^+$ 使`)}</p>
+    ${display(raw`\mu\bigl(E\cap T^{-d}E\cap\cdots@@\cap T^{-(k-1)d}E\bigr)>0.`)}
+    <p>${prose(raw`同一条轨道在 $0,d,\ldots,(k-1)d$ 时刻都落在 $E$ 中。对应原理把这种等时回返与整数中的等差数列联系起来。这条遍历论证法不能靠直接令 $N=\infty$ 得到。`)}</p>
+    <p><strong>Green–Tao 定理</strong>　素数集合虽然在自然数中密度为零，却仍然包含任意长的有限等差数列。</p>
+  </article>`;
 }
 function appendix() {
   return `<aside id="M">${proof.M.map(({id,text},i)=>
@@ -169,7 +190,7 @@ function appendix() {
     ${text.split(/\n\n+/).map(t=>block(t,id)).join("")}</details>`).join("")}</aside>`;
 }
 track.innerHTML=keys.map(key=>`<a href="#${key}" aria-label="${key}. ${titles[key]}" title="${titles[key]}">${key}</a>`).join("");
-view.innerHTML=keys.map(chapterHTML).join("")+appendix();
+view.innerHTML=keys.map(chapterHTML).join("")+outlook()+appendix();
 
 const chapters=keys.map(key=>document.getElementById(key));
 let active=-1, pending=false;
@@ -193,52 +214,65 @@ const sectionsDOM=[...view.querySelectorAll("section")];
 const find=id=>document.getElementById(id);
 const players=[...document.querySelectorAll("[data-unit]")].map(el=>new ProofStepper(el,units[el.dataset.unit]));
 const owner=el=>players.find(p=>p.root===el?.closest("[data-unit]"));
-const group=el=>players.filter(p=>el.contains(p.root));
+
 let chosen=null;
 function nearest(elements){
   return elements.find(el=>el.getBoundingClientRect().bottom>Math.min(innerHeight*.38,270))||elements.at(-1);
 }
 function current(){
-  const r=chosen?.root.getBoundingClientRect();
-  if(r&&r.top<innerHeight&&r.bottom>85)return chosen;
-  const s=nearest(sectionsDOM);
-  return owner(nearest([...s.querySelectorAll("[data-unit]")]));
+  return players.find(p=>{
+    const r=p.root.getBoundingClientRect();
+    return p.root.closest("details").open&&r.top<innerHeight-30&&r.bottom>90;
+  });
 }
-function redraw(example){
-  const s=example.closest("section"),player=group(s)[0];
-  draw(example.querySelector(".lab"),s.dataset.id,player?.index??0);
+for(const p of players){
+  const d=p.root.closest("details");
+  d.addEventListener("toggle",()=>{
+    if(!d.open)p.pause();
+    else if(document.activeElement===d.querySelector("summary"))p.root.focus({preventScroll:true});
+    p.onChange();
+  });
+  p.onChange=()=>{
+    if(p.unit.id==="D.2"){
+      const graphs=view.querySelectorAll('[data-lab="filter"] svg');
+      graphs.forEach((el,i)=>el.classList.toggle("selected-grid",d.open&&!p.expanded&&i===Math.max(0,p.index-1)));
+    }
+  };
 }
-const labs=[...view.querySelectorAll(".example")];
-for(const d of labs)d.addEventListener("toggle",()=>{if(d.open)redraw(d);});
-for(const player of players)player.onChange=()=>{
-  const s=player.root.closest("section"),example=s.querySelector(".example[open]");
-  if(example)redraw(example);
-  const chapter=s.closest("article");
-  chapter.querySelector(".chapter-toggle").textContent=group(chapter).every(p=>p.expanded)?"收起本章":"展开本章";
-  player.buttons.full.setAttribute("aria-label",player.buttons.full.textContent);
-  player.buttons.play.setAttribute("aria-label",player.buttons.play.textContent);
-};
 function refreshExamples(target){
-  if(!change(target))return;
-  const d=target.closest(".example"),selector=target.dataset.x?"[data-x='"+target.dataset.x+"']":
-    target.dataset.select?"[data-select='"+target.dataset.select+"']":"[data-set='"+target.dataset.set+"'][data-val='"+target.dataset.val+"']";
-  for(const lab of labs)if(lab.open)redraw(lab);
-  d.querySelector(selector)?.focus({preventScroll:true});
+  const lab=target.closest("[data-lab]"),id=lab.dataset.lab;
+  const {key,v}=target.dataset;
+  change(key,v??target.value);
+  const group=dependencies.find(a=>a.includes(id))||[id];
+  // Preserve the active range element during pointer capture and keep the
+  // current panel in view when a shared graph higher up changes height.
+  const y=lab.getBoundingClientRect().top;
+  for(const name of group){
+    const panel=view.querySelector('[data-lab="'+name+'"]');
+    const temp=document.createElement("div");
+    temp.innerHTML=render(name);
+    if(name===id&&target.type==="range"){
+      const replacement=temp.querySelector('[data-key="'+key+'"]');
+      const host=target.parentNode;
+      host.firstChild.textContent=replacement.parentNode.firstChild.textContent;
+      // Morph only siblings, never detach the dragged native slider.
+      let from=replacement.parentNode,to=host;
+      while(to!==panel){
+        const a=[...from.parentNode.childNodes],b=[...to.parentNode.childNodes];
+        if(a.length!==b.length)break;
+        b.forEach((node,i)=>{if(node!==to)node.replaceWith(a[i]);});
+        from=from.parentNode;to=to.parentNode;
+      }
+      if(to===panel)continue;
+    }
+    panel.replaceChildren(...temp.childNodes);
+  }
+  const same=lab.querySelector('[data-key="'+key+'"]'+(v===undefined?"":'[data-v="'+v+'"]'));
+  same?.focus({preventScroll:true});
+  window.scrollBy(0,lab.getBoundingClientRect().top-y);
 }
-view.addEventListener("change",e=>{if(e.target.matches("select"))refreshExamples(e.target);});
-view.addEventListener("input",e=>{
-  if(!e.target.matches("input[type=range]"))return;
-  const input=e.target,lab=input.closest(".lab");
-  change(input);
-  // Preserve the native slider during a continuous pointer drag.
-  const next=document.createElement("div");
-  draw(next,"L.3",0);
-  for(const selector of ["label + p",".gauge"])lab.querySelector(selector).innerHTML=next.querySelector(selector).innerHTML;
-});
-function setExpanded(list,expand){
-  ProofStepper.stop();
-  for(const p of list)if(p.expanded!==expand)p.act("full");
-}
+view.addEventListener("change",e=>{if(e.target.matches(".lab select"))refreshExamples(e.target);});
+view.addEventListener("input",e=>{if(e.target.matches(".lab input[type=range]"))refreshExamples(e.target);});
 function keep(el,fn){
   const top=el?.getBoundingClientRect().top;
   fn();
@@ -292,10 +326,6 @@ function openReader(s,why){
 find("more").onclick=()=>openReader(chosen&&current()===chosen?chosen.root.closest("section"):nearest(sectionsDOM));
 find("speed").onchange=e=>{ProofStepper.stop();ProofStepper.delay=+e.target.value;};
 find("screen").onclick=()=>{reader.close();fullscreen();};
-for(const key of ["readAll","collapse"])find(key).onclick=()=>{
-  reader.close();
-  keep(current()?.root||nearest(sectionsDOM),()=>setExpanded(players,key==="readAll"));
-};
 for(const [i,li] of [...document.querySelectorAll(".route li")].entries()){
   const id=["A.4","D.2","F.1","G5","H4","J2","K5","L.4"][i];
   if(id)li.insertAdjacentHTML("afterbegin",link(id)+"　");
@@ -305,15 +335,12 @@ view.addEventListener("click",e=>{
   const el=e.target;
   const p=owner(el);
   if(p)chosen=p;
-  if(el.closest(".chapter-toggle")){
-    const list=group(el.closest("article"));
-    setExpanded(list,!list.every(p=>p.expanded));
-  }else if(el.closest("[data-action]")){
+  if(el.closest("[data-action]")){
     const action=el.closest("[data-action]").dataset.action;
     const was=p.expanded;
     p.act(action);
     if(was&&!p.expanded)p.root.scrollIntoView({block:"start"});
-  }else if(el.closest(".lab button"))refreshExamples(el.closest("button"));
+  }else if(el.closest(".lab [data-v]"))refreshExamples(el.closest("[data-v]"));
   else if(el.closest("section .katex")&&!el.closest("a,summary,.lab")&&window.getSelection().isCollapsed)
     openReader(el.closest("section"),el.closest("[data-why]")?.dataset.why);
 });
@@ -342,9 +369,9 @@ document.addEventListener("keydown",e=>{
 function anchor(){
   ProofStepper.stop();
   const target=find(location.hash.slice(1));
-  chosen=owner(target)||group(target||document.body)[0]||null;
+  chosen=owner(target)||null;
   if(target?.matches("details"))target.open=true;
-  if(chosen&&target?.closest(".source")&&!chosen.expanded)chosen.act("full");
+
   target?.scrollIntoView({block:"start",behavior:"instant"});
   markChapter();
 }
@@ -377,9 +404,7 @@ compact.addEventListener("change",()=>keep(nearest(sectionsDOM),()=>{
     const [id,i]=el.dataset.original.split("/");
     el.querySelector(".scroll").innerHTML=typeset(original[id][i],id,+i);
   }
-  for(const p of players)p.frames.forEach((frame,i)=>{
-    frame.querySelector(".scroll").innerHTML=stepMath(p.unit.steps[i],p.unit.parent);
-  });
+  for(const el of view.querySelectorAll("[data-tex]"))el.innerHTML=addedMath(el.dataset.tex);
 }));
 document.fonts.ready.then(anchor);
 markChapter();

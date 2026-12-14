@@ -134,7 +134,7 @@ input{accent-color:var(--accent)}
 .expanded .frame{display:block}
 .frame[aria-hidden=true]{visibility:hidden;pointer-events:none}
 .expanded .frames{display:block}
-.expanded .frame,.source{margin-top:1.5em}
+.expanded .frame{margin-top:1.5em}
 .actions{display:flex;flex-wrap:wrap;align-items:center;margin:.6em 0;gap:.25em}
 .actions button,nav button,dialog button{border:0;padding:.25em .52em;background:transparent}
 .actions button:hover,nav button:hover,dialog button:hover{background:var(--wash);color:var(--ink)}
@@ -144,7 +144,6 @@ input{accent-color:var(--accent)}
 @media(max-width:620px){.actions{gap:0}.actions button{padding-inline:.44em}}
 
 
-.chapter-toggle{float:right;color:var(--sub);border:0;font-size:.8em}
 #more{font-size:1em;padding-inline:.15em}
 dialog{color:var(--ink);background:var(--paper);border:1px solid var(--rule);border-radius:12px;
   width:min(42em,94vw);max-height:85dvh;line-height:1.7;padding:1.2em}
@@ -157,4 +156,67 @@ html:has(dialog[open]){overflow:hidden}
 .lab table{white-space:nowrap;font-variant-numeric:tabular-nums}
 .parts .chosen,.focus-value{color:var(--accent);text-decoration:underline;text-underline-offset:.2em}
 .frame .katex{cursor:help}
-@media print{.actions,.chapter-toggle,dialog{display:none}.frames{display:block}.frame[aria-hidden=true]{visibility:visible}.source[hidden]{display:block}}
+
+.lab.graphic{max-width:100%;margin:1.4em auto 1.7em;padding:.25em;overflow-x:auto}
+.lab .cells,.lab .controls{max-width:36em;margin:.55em auto}
+.lab .cells button{min-width:0}
+.lab .paired,.lab .curves{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center}
+.lab .curves{grid-template-columns:repeat(3,minmax(0,1fr))}
+.lab .paired svg,.lab .curves svg{min-width:0}
+.lab svg{display:block;max-width:36em;margin:auto}
+.lab .conflict[aria-pressed=true]{background:#ad3030;color:#fff;text-decoration:underline;border-color:#ad3030}
+.conflicts{max-height:7em;overflow:auto;font-size:.9em}
+.lab .mapped{text-decoration:underline;text-underline-offset:4px}
+.lab .paired-point,.lab .selected-grid{outline:2px solid var(--accent);outline-offset:-2px}
+.lab .transpose td{padding:.3em .24em;text-align:right}
+.lab .transpose td:first-child{position:sticky;left:0;background:var(--paper);font-weight:600}
+.lab input{vertical-align:middle;max-width:55vw}
+.lab .bins{grid-template-columns:repeat(var(--n),minmax(80px,1fr))}
+.lab .bins span{font-size:.95em}
+.lab button{min-height:38px}
+.lab .parts{padding-bottom:.5em}
+.optional summary{color:var(--accent)}
+@media(max-width:620px){
+  .lab .curves{grid-template-columns:1fr}
+  .lab .curves svg{max-width:16em}
+  .lab .paired{grid-template-columns:1fr}
+  .lab .paired svg{max-width:19em}
+  .lab.graphic{font-size:.9em}
+  .lab .controls button{padding-inline:.55em}
+}
+@media print{.actions,.optional,dialog{display:none}}
+
+.aligned-map{overflow-x:auto}.aligned-map .controls{flex-wrap:nowrap;width:max-content;max-width:none;margin-inline:auto}.aligned-map button{width:2.75em}
+
+[data-unit]:focus:not(:focus-visible){outline:none}
+/* Closing diagram. Only the middle theorem connects to recurrence. */
+#outlook figure{margin:1.1em auto}
+#outlook .lineage{display:grid;grid-template-columns:1fr .8fr 1.3fr .8fr 1.25fr;
+  align-items:center;text-align:center;font-size:.95em;line-height:1.45}
+#outlook small{display:block;color:var(--sub);font-size:.87em;font-weight:400}
+#outlook .lineage>span,#outlook .recurrence>span{color:var(--accent);font-size:.82em}
+#outlook .lineage>span::after{content:"⟶";display:block;font:1.7em/1 Georgia,serif}
+#outlook .recurrence{grid-column:2/5;display:grid;justify-items:center}
+#outlook .recurrence>span{display:flex;align-items:center;gap:.45em;margin:.35em 0}
+#outlook .recurrence>span::before{content:"↕";font-size:1.5em}
+#outlook .equation{margin:.65em 0}
+@media(max-width:620px){
+  #outlook .lineage{grid-template-columns:1fr .75fr 1fr;row-gap:.35em}
+  #outlook .lineage>strong:first-child{grid-column:1/-1}
+  #outlook .lineage>span:first-of-type{grid-column:1/-1}
+  #outlook .lineage>span:first-of-type::after{content:"↓"}
+  #outlook .lineage>strong:nth-child(3){grid-column:1/-1}
+  #outlook .lineage>span:nth-child(4){grid-area:4/3}
+  #outlook .lineage>span:nth-child(4)::after{content:"↘"}
+  #outlook .lineage>strong:nth-child(5){grid-area:5/3}
+  #outlook .recurrence{display:contents}
+  #outlook .recurrence>span{grid-area:4/1;display:block;margin:0}
+  #outlook .recurrence>span::before{content:none}
+  #outlook .recurrence>span::after{content:"↔";display:block;font-size:1.4em}
+  #outlook .recurrence strong{grid-area:5/1}
+}
+@media(min-width:1000px) and (max-height:850px){
+  #outlook{padding-top:1.1em}
+  #outlook p,#outlook .equation{margin-block:.48em}
+  #outlook figure{margin-block:.7em}
+}

@@ -20,9 +20,9 @@ export class ProofStepper {
     frames.forEach((f,i)=>f.setAttribute("aria-hidden",String(!expanded&&i!==index)));
     buttons.prev.disabled=expanded||index===0;
     buttons.next.disabled=buttons.last.disabled=buttons.play.disabled=expanded||index===frames.length-1;
-    buttons.full.textContent=expanded?"收起":"完整推导";
+    buttons.full.textContent=expanded?"收起":"展开演示";
     buttons.full.setAttribute("aria-expanded",expanded);
-    this.root.querySelector(".source").hidden=!expanded;
+
     this.onChange?.(this);
   }
   pause(){

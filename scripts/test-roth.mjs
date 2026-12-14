@@ -5,23 +5,22 @@ import { runInNewContext } from "node:vm";
 import { createHash } from "node:crypto";
 import { proof } from "../public/study/roth/proof-data.mjs";
 import { reasons, titles, examples } from "../public/study/roth/lesson.mjs";
-import { sections, units, types, original } from "../public/study/roth/units.mjs";
-import { draw } from "../public/study/roth/labs.mjs";
-import { range,sum,mod,dft,distance,scale,mul,totalZ,drawers,counts,sample,partition,rounds,threshold } from "../public/study/roth/model.mjs";
+import { sections, units, bridges, original } from "../public/study/roth/units.mjs";
+import { render } from "../public/study/roth/labs.mjs";
+import { range,sum,mod,dft,distance,scale,mul,totalZ,drawers,counts,sample,partition,rounds,threshold,triples,challenges,sieve,budget } from "../public/study/roth/model.mjs";
 
 const read=path=>readFileSync(new URL(path,import.meta.url),"utf8");
 const ctx={};
 runInNewContext(read("../public/study/roth/katex/katex.min.js"),ctx);
 const math=(tex,displayMode)=>ctx.katex.renderToString(tex,{displayMode,strict:"ignore",throwOnError:true,trust:false});
 assert.equal(createHash("sha256").update(read("../public/study/roth/proof-data.mjs")).digest("hex"),"74d92dc3c8850b2efaf2a028b67544b32d0de029b4d99e81e25224f621d74283");
-assert.deepEqual(Object.keys(types),sections.map(s=>s.id));
+assert.equal(new Set(sections.map(s=>s.id)).size,49);
 assert.equal(sections.length,49);
 assert.equal(proof.M.length,2);
 assert.equal(Object.keys(titles).length,12);
 const states=Object.values(units).flatMap(u=>u.steps);
-assert.equal(states.length,new Set(states.map(s=>s.id)).size);
-assert.equal(Object.keys(units).length,45);
-assert.equal(Object.keys(examples).length,33);
+assert.deepEqual(Object.keys(units),["D.2","G.1"]);
+for(const u of Object.values(units))assert.equal(u.steps.length,4);
 const tags=new Set();
 let formulas=0,inline=0,blocks=0;
 for(const {id,text,name} of [...sections,...proof.M]){
@@ -35,30 +34,37 @@ for(const {id,text,name} of [...sections,...proof.M]){
   blocks+=text.split(/\n\n+/).length;
   assert.deepEqual(displays.map(t=>t.slice(2,-2)),original[id]);
   if(displays.length)assert.equal(displays.length,reasons[id].split("|").length,id);
-  const items=Object.values(units).filter(u=>u.parent===id);
-  assert.equal(items.length,id==="G.6"?3:+types[id].includes("S"),id);
-  if(types[id].includes("V"))assert.ok(examples[id]);
-  if(examples[id]){
-    const el={};draw(el,id,0);assert.doesNotMatch(el.innerHTML,/undefined|NaN|Infinity/);
-  }
-  for(const u of items){
-    assert(u.goal&&u.use&&u.steps.length>1);
-    let previous;
-    for(const s of u.steps){
-      assert(s.title&&s.reason&&s.relation&&s.latex&&s.sourceBlocks.length);
-      assert(s.index===null||original[id][s.index]);
-      for(const compact of [false,true]){
-        const rows=s.latex.replaceAll("@@",compact?";;":"").split(";;");
-        math(rows.length===1?rows[0]:"\\begin{gathered}"+rows.join("\\\\[4pt]")+"\\end{gathered}",true);
-      }
-      assert.notEqual(previous,s.latex);previous=s.latex;
-    }
-  }
 }
 assert.equal(formulas,136);
 assert.equal(tags.size,37);
-for(const u of Object.values(units))for(const ref of u.refs)assert(types[ref]||tags.has(ref),ref);
-console.log({sections:sections.length,formulas,inline,blocks,tags:tags.size,states:states.length,additional:states.filter(s=>s.added).length});
+const extras=Object.values(bridges).flat().filter(Array.isArray).flat();
+for(const tex of [...extras,...states.flatMap(s=>s.latex)])for(const compact of [false,true]){
+  const rows=tex.replaceAll("@@",compact?";;":"").split(";;");
+  math(rows.length===1?rows[0]:"\\begin{gathered}"+rows.join("\\\\[4pt]")+"\\end{gathered}",true);
+}
+for(const name of [...Object.values(examples),"weights","curve"]){
+  const html=render(name);
+  assert(html&&html.trim(),name);assert.doesNotMatch(html,/undefined|NaN|Infinity/);
+}
+console.log({sections:sections.length,formulas,inline,blocks,tags:tags.size,additional:extras.length});
+for(const [N,A] of Object.entries(challenges)){
+  assert.equal(triples(+N,new Set(A)).length,0);
+  const full=triples(+N,new Set(range(+N).map(x=>x+1)));
+  assert.equal(full.length,Math.floor((N-1)**2/4));
+  console.log("AP-free",N,A.length,"full T",full.length);
+}
+assert.deepEqual(budget(20),{min:50,bound:.02});
+assert.deepEqual(sieve(7).map(grid=>sum(grid.flat())),[343,49,7]);
+for(const input of [[8,21,10,8,3,1],[37,100,5,3,1,11]]){
+  const [n,m,Q,q,p,error]=input,d=drawers(n,m,Q);
+  assert.deepEqual([d.r,d.s,d.q,d.p,d.error],[0,q,q,p,error]);
+}
+const ten=sample(10,new Set([1,3,4,7,9]));
+assert.equal(ten.alpha,.5);assert.equal(ten.beta,5/21);assert.equal(sum(ten.g),0);assert.equal(distance(ten.G[0]),0);
+const data=sample(20,new Set([1,2,4,6,7,8,9,10,12,19])),demo=partition(data,3,3);
+assert.deepEqual(demo.parts.filter(p=>p.tail).flatMap(p=>p.xs),[19,20]);
+assert.deepEqual([demo.signed,demo.absolute,demo.positive,demo.negative,demo.tailLoss],[0,6,3,3,.5]);
+console.log("N=20", {k:data.k,U:demo.U,V:demo.V,error:demo.loss,triangle:demo.triangle,tail:demo.tailSize});
 const tolerance=1e-9;
 let peak=0;
 function near(a,b){

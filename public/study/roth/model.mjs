@@ -75,3 +75,25 @@ export function threshold(e,previous=1n){
   const root=(180000n*previous+denominator-1n)/denominator;
   return root*root;
 }
+
+// Ordinary integer triples, counted once with a positive difference.
+export function triples(N,A){
+  const out=[];
+  for(let a=1;a<=N;a++)for(let d=1;a+2*d<=N;d++)
+    if(A.has(a)&&A.has(a+d)&&A.has(a+2*d))out.push([a,a+d,a+2*d]);
+  return out;
+}
+export const challenges={5:[1,2,4,5],10:[1,2,4,5,10],20:[1,3,6,7,10,12,15,16],30:[2,3,5,6,13,14,17,19,27,30]};
+export function sieve(M){
+  const grids=range(3).map(()=>range(M).map(()=>range(M).fill(0)));
+  for(let k=0;k<M;k++)for(let l=0;l<M;l++)for(let j=0;j<M;j++){
+    grids[0][k][l]++;
+    if((k+l+j)%M)continue;
+    grids[1][k][l]++;
+    if((l+2*j)%M===0)grids[2][k][l]++;
+  }
+  return grids;
+}
+export function budget(percent){
+  return {bound:percent**2/20000,min:Math.ceil(20000/percent**2)};
+}

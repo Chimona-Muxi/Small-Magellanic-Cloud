@@ -6,17 +6,14 @@ export const titles = {
   J: "控制误差，去掉复指数", K: "密度增量引理", L: "重新编号与迭代反证"
 };
 
-export const examples = {
-  "A.1":"三项与两个相邻差","A.3":"奇偶交替与上极限",
-  "B.1":"整数与群元素","B.2":"小模数的绕回",
-  "C.1":"编辑函数坐标","C.2":"代表元与单位圆","C.4":"单位根逐项相加","C.6":"频率与反演","C.7":"核对两种能量",
-  "D.1":"逐对计数","D.2":"三重编号的两次筛选","E":"区间边界的频谱",
-  "F.1":"逐点比较三个函数","F.2":"枚举两种方向","G.5":"负二倍置换",
-  "H.2":"相位与公差","H.3":"半开抽屉","H.4":"实测弦长与上界",
-  "I.3":"按公差分行","I.4":"逐行切段","I.5":"首项相位与短尾",
-  "J.1":"逐段重排","J.2":"每个点的加权向量","J.3":"逐段误差与总误差","J.4":"两种总和",
-  "K.1":"逐段密度表","K.2":"正负偏差","K.3":"短尾损失","K.4":"最大平均偏差",
-  "L.1":"仿射重编号","L.2":"三项映回","L.3":"理论下界","L.4":"规模阈值层级"
+// One experiment can serve several adjacent proof passages.
+export const examples={
+  "A.1":"challenge","A.3":"density","A.4":"local",
+  "B.1":"ring","B.2":"wrap","C.2":"character","C.4":"roots","C.6":"transform","C.7":"energy",
+  "D.1":"count","D.2":"filter","E":"spectrum","F.1":"balance","F.2":"interval","F.3":"scale",
+  "G.5":"permute","H.2":"phases","H.3":"bins","H.4":"chord",
+  "I.4":"partition","J.2":"vectors","J.3":"errors","J.4":"budget","K.1":"deviation","K.3":"tails",
+  "L.2":"affine","L.3":"stairs","L.4":"levels"
 };
 
 // Semicolons separate rows within one derivation, bars separate displayed groups.
