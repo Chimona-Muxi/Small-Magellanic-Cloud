@@ -34,6 +34,7 @@ if (process.argv[2]) {
     .replace("</head>", () => "<style>"+css+"\n"+read("roth.css")+"</style></head>")
     .replace(/<script src=.*$/m, () => inline(read("katex/katex.min.js")))
     .replace(/<script type="module".*$/m, () => inline("(()=>{\n"+script+"\n})()"))
+    .replaceAll("./course-qr.svg", "data:image/svg+xml;base64,"+readFileSync(join(dir,"course-qr.svg")).toString("base64"))
     .replaceAll("/favicon.png", "data:image/png;base64,"+readFileSync(join(dir,"../../favicon.png")).toString("base64"))
     .replace('href="/study/" aria-label="学习工具"', 'href="#A" aria-label="返回开头"')
     .replace("</body>", () => "<!-- KaTeX 0.16.22\n"+read("katex/LICENSE.txt")+" -->\n</body>");

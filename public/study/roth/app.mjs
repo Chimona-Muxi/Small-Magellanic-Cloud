@@ -156,7 +156,14 @@ function sectionHTML({id,name,text}){
 }
 
 function chapterHTML(key) {
-  const title=key==="A"?`<h1>Roth 三项等差数列定理</h1>
+  const title=key==="A"?`
+    <button class="course-qr" popovertarget="large-qr" aria-label="放大课件二维码">
+      <img src="./course-qr.svg" alt="扫码打开 Roth 定理课件" width="164" height="164">
+    </button>
+    <button class="course-qr" id="large-qr" popover popovertarget="large-qr" popovertargetaction="hide" aria-label="收起课件二维码">
+      <img src="./course-qr.svg" alt="扫码打开 Roth 定理课件">
+    </button>
+    <h1>Roth <span>三项等差数列定理</span></h1>
     <p>如果从 ${math("1")} 到 ${math("N")} 的整数中选出至少 ${math("1\\%")}，一定能找到三个等距的数吗？</p>
     <p><strong>只要 ${math("N")} 足够大，就一定能。</strong> 这里的 ${math("1\\%")} 可以换成任意预先固定的正比例。</p>`:"";
   return `<article id="${key}">${title}<h2>${key}. ${titles[key]}</h2>${proof[key].map(sectionHTML).join("")}</article>`;
@@ -345,7 +352,7 @@ view.addEventListener("click",e=>{
     openReader(el.closest("section"),el.closest("[data-why]")?.dataset.why);
 });
 document.addEventListener("keydown",e=>{
-  if(reader.open||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||e.defaultPrevented)return;
+  if(reader.open||find("large-qr").offsetWidth||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||e.defaultPrevented)return;
   const el=e.target,key=e.key.toLowerCase();
   if(el.closest("input,select,textarea,[contenteditable],.lab,summary"))return;
   if(key==="enter"&&el.matches("section .equation .scroll"))return openReader(el.closest("section"),el.closest("[data-why]")?.dataset.why);
