@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { channel, credential, routeFor, salt } from "../public/remote/channel.mjs";
 import { launchBrowser, allowed } from "../scripts/remote/browser.mjs";
+import { pairingBridge } from "../scripts/remote/pairing.mjs";
 import { connectHost } from "../scripts/remote/host.mjs";
 
 test("room and key are both required, messages are direction and sequence bound", async () => {
@@ -60,7 +61,8 @@ test("paired Mac, approval, room isolation, Chinese text, disconnection and revo
   host = await launchBrowser();
   const errors = [];
   async function client(mobile = false) {
-    const page = await browser.newPage({ viewport: mobile ? { width: 390, height: 844 } : { width: 1366, height: 900 } });
+    const context = await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 1366, height: 900 } });
+    const page = await context.newPage();
     page.setDefaultTimeout(6000);
     page.on("pageerror", e => errors.push(e.message));
     if (mobile) await page.addInitScript(() => localStorage.setItem("smc-language", "en"));
@@ -68,26 +70,69 @@ test("paired Mac, approval, room isolation, Chinese text, disconnection and revo
     assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
     return page;
   }
+  const expired = await new Promise(resolve => {
+    const pending = pairingBridge(origin, () => assert.fail("expired pairing"), () => resolve(pending), 20);
+  });
+  const [expiredPort, expiredHash] = new URL(expired.url).hash.slice(5).split(".");
+  await assert.rejects(fetch("http://127.0.0.1:" + expiredPort + "/smc-pair/" + expiredHash));
   const admin = await client();
-  await admin.locator("summary").click();
+  await admin.waitForSelector("#choices:visible");
+  if (process.env.SMC_SCREENSHOTS) await admin.screenshot({ path: "/private/tmp/smc-roles.png" });
+  await admin.click("#openRoom");
+  await admin.selectOption("#target", "ChatGPT");
+  await admin.locator("#host details:last-child summary").click();
   await admin.click("#pair");
   await admin.getByText("请先登录私人空间。").waitFor();
+  let master;
+  const bridge = await pairingBridge(origin, token => new Promise((resolve, reject) => {
+    connectHost(origin, token, "Mac", host, key => { master = key; resolve(key); }, () => {})
+      .then(ws => { socket = ws; }).catch(reject);
+  }), () => {});
+  t.after(bridge.close);
+  const [portNumber, proofHash] = new URL(bridge.url).hash.slice(5).split(".");
+  const endpoint = "http://127.0.0.1:" + portNumber + "/smc-pair/" + proofHash;
+  assert.equal((await fetch(endpoint, { method: "POST", headers: { origin } })).status, 403);
+  await admin.goto(bridge.url);
+  await admin.reload();
+  await admin.waitForSelector("#login:visible");
+  assert.ok(await admin.locator("#entry").isHidden());
+  assert.equal(socket, undefined);
   const login = await admin.request.post(origin + "/api/private/login", { data: { password }, headers: { origin } });
   assert.equal(login.status(), 200);
-  await admin.click("#pair");
-  await admin.waitForSelector("#code:visible");
-  const pair = (await admin.inputValue("#code")).split("|")[1];
-  let resolve;
-  const promise = new Promise(ready => { resolve = ready; });
-  socket = await connectHost(origin, pair, "管理", host, resolve, () => {});
-  const master = await promise;
+  const manual = await admin.context().newPage();
+  await manual.goto(origin + "/remote/");
+  await manual.click("#openRoom");
+  await manual.selectOption("#target", "ChatGPT");
+  await manual.click("#host details:last-child summary");
+  await manual.click("#pair");
+  await manual.waitForSelector("#code:visible");
+  assert.ok((await manual.inputValue("#code")).startsWith(origin + "|"));
+  await manual.close();
+  await admin.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await admin.waitForSelector("#confirmMac:visible");
+  if (process.env.SMC_SCREENSHOTS) await admin.screenshot({ path: "/private/tmp/smc-quick.png" });
+  await admin.click("#confirmMac");
+  await admin.waitForSelector("#manager:visible");
+  assert.equal(admin.url(), origin + "/remote/");
+  assert.equal(await admin.inputValue("#target"), "ChatGPT");
+  assert.ok(await admin.locator("#notice").isVisible());
+  assert.match(await admin.locator("#adminName").innerText(), /Mac/);
+  await assert.rejects(fetch(endpoint, { signal: AbortSignal.timeout(1000) }));
+  assert.ok(master.startsWith("M-"));
+  await admin.click("#leave");
   async function enter(page, name, key) {
+    if (await page.isVisible("#choices")) await page.click("#joinRoom");
+    if (!await page.isVisible("#name")) await page.click("#manualJoin summary");
     await page.fill("#name", name);
     await page.fill("#key", key);
     await page.click("#join button");
   }
-  await enter(admin, "管理", master);
+  await admin.click("#openRoom");
+  await admin.click("#resume summary");
+  await admin.fill("#master", master);
+  await admin.click("#rejoin button");
   await admin.waitForSelector("#manager:visible");
+  await admin.selectOption("#target", "Test");
   await admin.fill("#room", "星云");
   await admin.click("#issue button");
   await admin.waitForSelector("#child:visible");
@@ -98,7 +143,12 @@ test("paired Mac, approval, room isolation, Chinese text, disconnection and revo
   if (process.env.SMC_SCREENSHOTS) await visitor.screenshot({ path: "/private/tmp/smc-mobile.png" });
   await enter(visitor, "wrong", guest);
   await visitor.locator("#status").filter({ hasText: "Disconnected" }).waitFor();
-  await enter(visitor, "星云", guest);
+  await visitor.goto(origin + "/remote/#join");
+  await visitor.fill("#invite", origin + "/remote/#join\n星云\n" + master);
+  await visitor.click("#inviteForm button");
+  await visitor.locator("#status").filter({ hasText: "Paste a complete" }).waitFor();
+  await visitor.fill("#invite", origin + "/remote/#join\n星云\n" + guest);
+  await visitor.click("#inviteForm button");
   await visitor.getByText("Awaiting approval").waitFor();
   assert.equal(host.contexts().length, 0);
   const second = await client();
@@ -118,6 +168,7 @@ test("paired Mac, approval, room isolation, Chinese text, disconnection and revo
   await visitor.click("#compose button:first-of-type");
   await remote.waitForFunction(() => document.querySelector("textarea").value === "中文输入");
   await admin.fill("#room", "另一间");
+  await admin.click("#issue summary");
   await admin.uncheck("#approval");
   await admin.click("#issue button");
   await admin.locator("#issued").filter({ hasText: "另一间" }).waitFor();
@@ -132,6 +183,8 @@ test("paired Mac, approval, room isolation, Chinese text, disconnection and revo
   assert.ok(await second.locator("#screen").isVisible());
   await second.click("#leave");
   await admin.locator("#rooms li").filter({ hasText: "等待接入" }).waitFor();
+  await admin.click("#issue button");
+  await admin.locator("#issued").filter({ hasText: /^Room-/ }).waitFor();
   await admin.goto(origin);
   assert.equal(await admin.locator('a[href="/remote/"]').innerText().then(s => s.includes("远程浏览器")), true);
   assert.deepEqual(errors, []);

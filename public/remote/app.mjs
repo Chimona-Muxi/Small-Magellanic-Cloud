@@ -15,6 +15,34 @@ function show(key) {
   $("status").textContent = key ? tr(key) : "";
 }
 
+const targetDraft = "smc-remote-page";
+let connecting = false;
+function view(id) {
+  for (const section of ["choices", "entry", "host", "setup", "manager", "guest"]) {
+    $(section).hidden = section !== id;
+  }
+  $("back").hidden = !["entry", "host"].includes(id);
+  if (id === "choices" && location.hash === "#join") history.replaceState(null, "", location.pathname);
+  if (id === "host") {
+    $("host").querySelector("h2").after($("picker"));
+    $("target").onchange();
+  }
+  if (id === "manager") $("issue").before($("picker"));
+  show("");
+}
+$("openRoom").onclick = () => view("host");
+$("joinRoom").onclick = () => { view("entry"); $("invite").focus(); };
+$("back").onclick = () => {
+  if (connecting || active) return;
+  for (const id of ["key", "invite", "master", "code"]) $(id).value = "";
+  $("code").hidden = true;
+  history.replaceState(null, "", location.pathname);
+  view("choices");
+};
+for (const field of document.querySelectorAll(".secret")) {
+  if (!CSS.supports("-webkit-text-security", "disc")) field.type = "password";
+}
+
 function send(data) {
   const conn = active;
   if (!conn?.cipher) return;
@@ -26,6 +54,7 @@ function send(data) {
 function render() {
   show(status);
   $("rooms").replaceChildren();
+  if (active && !$("manager").hidden) $("adminName").textContent = tr("host") + " · " + active.name;
   $("stop").disabled = !rooms.length;
   for (const room of rooms) {
     const li = document.createElement("li");
@@ -51,7 +80,8 @@ function render() {
 window.addEventListener("smc:languagechange", render);
 
 function receive(conn, msg) {
-  $("entry").hidden = true;
+  if (msg.rooms && $("manager").hidden) view("manager");
+  if (msg.status && $("guest").hidden) view("guest");
   $("code").hidden = true;
   $("code").value = "";
   $("leave").hidden = false;
@@ -60,19 +90,20 @@ function receive(conn, msg) {
     show(msg.error);
   }
   if (msg.rooms) {
-    $("manager").hidden = false;
-    $("adminName").textContent = conn.name;
     rooms = msg.rooms;
     if (msg.child) {
       issued = msg.name;
       $("issued").textContent = issued;
       $("child").value = msg.child;
       $("share").hidden = false;
+      $("fallback").hidden = true;
+      $("fallback").value = "";
+      $("shareHint").textContent = tr("share");
       $("room").value = "";
     }
     if (!rooms.some(room => room.name === issued)) {
       $("share").hidden = true;
-      $("child").value = "";
+      $("child").value = $("fallback").value = "";
     }
     if (!msg.error) show("");
     render();
@@ -80,7 +111,6 @@ function receive(conn, msg) {
     conn.target = msg.target;
     $("check").hidden = msg.target !== "ChatGPT";
     conn.until = msg.until;
-    $("guest").hidden = false;
     show(msg.status);
     render();
   } else if (msg.image) {
@@ -99,13 +129,14 @@ function reset(conn) {
   if (conn !== active) return;
   active = issued = undefined;
   rooms = [];
-  $("join").querySelector("button").disabled = false;
+  setConnecting(false);
   for (const id of ["manager", "guest", "leave", "screen", "share", "compose"]) $(id).hidden = true;
-  for (const id of ["key", "child", "text", "room", "code"]) $(id).value = "";
+  for (const id of ["key", "child", "text", "room", "code", "master", "invite", "fallback"]) $(id).value = "";
   for (const id of ["domain", "adminName", "session", "issued", "expires", "rooms"]) $(id).replaceChildren();
   $("screen").onload = null;
   $("screen").removeAttribute("src");
-  $("entry").hidden = false;
+  view(conn.left ? "choices" : conn.manager ? "host" : "entry");
+  if (conn.manager && !conn.left) $("resume").open = true;
   show(conn.failed ? "failed" : conn.left ? "" : "closed");
 }
 
@@ -115,14 +146,44 @@ $("join").onsubmit = async e => {
   const name = $("name").value.trim();
   const key = $("key").value.trim();
   $("key").value = "";
-  const button = $("join").querySelector("button");
-  button.disabled = true;
+  if (!key.startsWith("G-")) return show("badInvite");
+  connect(name, key);
+};
+
+$("rejoin").onsubmit = e => {
+  e.preventDefault();
+  const key = $("master").value.trim();
+  $("master").value = "";
+  if (!key.startsWith("M-")) return show("invalid");
+  connect($("adminRoom").value.trim(), key);
+};
+
+$("inviteForm").onsubmit = e => {
+  e.preventDefault();
+  const lines = $("invite").value.trim().split(/\r?\n/).map(line => line.trim());
+  if ([location.origin + "/remote/", location.origin + "/remote/#join"].includes(lines[0])) lines.shift();
+  const [name, key] = lines;
+  if (lines.length !== 2 || !name || name.length > 40 || !/^G-[\w-]{43}$/.test(key)) return show("badInvite");
+  $("invite").value = "";
+  connect(name, key);
+};
+
+function setConnecting(state) {
+  connecting = state;
+  for (const node of document.querySelectorAll("#join button, #inviteForm button, #rejoin button, #back")) {
+    node.disabled = state;
+  }
+}
+
+async function connect(name, key) {
+  if (active || connecting) return;
+  setConnecting(true);
   show("starting");
   try {
     const secret = credential(name, key);
     const route = await routeFor(secret);
     const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/api/remote/socket");
-    const conn = { name, ws, output: Promise.resolve() };
+    const conn = { name, manager: key.startsWith("M-"), ws, output: Promise.resolve() };
     active = conn;
     let queue = Promise.resolve();
     ws.onopen = () => ws.send(JSON.stringify({ route }));
@@ -144,10 +205,11 @@ $("join").onsubmit = async e => {
     };
     ws.onclose = () => queue.finally(() => reset(conn));
   } catch {
+    if ($("setup").hidden && $("host").hidden && $("entry").hidden) view("host");
     show("invalid");
-    button.disabled = false;
+    setConnecting(false);
   }
-};
+}
 
 $("leave").onclick = () => {
   active.left = true;
@@ -155,24 +217,38 @@ $("leave").onclick = () => {
   reset(active);
 };
 window.addEventListener("pagehide", () => { if (active) $("leave").click(); });
-$("target").onchange = () => { $("notice").hidden = $("target").value !== "ChatGPT"; };
+$("target").onchange = () => {
+  $("notice").hidden = $("target").value !== "ChatGPT";
+  // Only the chosen page crosses tabs, never the invitation or keys.
+  if (!$("host").hidden) localStorage.setItem(targetDraft, JSON.stringify({ target: $("target").value, until: Date.now() + 300000 }));
+};
 $("issue").onsubmit = e => {
   e.preventDefault();
-  send({ type: "issue", name: $("room").value, target: $("target").value,
+  const name = $("room").value.trim() || "Room-" + crypto.randomUUID().slice(0, 6);
+  send({ type: "issue", name, target: $("target").value,
     minutes: Number($("minutes").value), approval: $("approval").checked });
 };
 $("stop").onclick = () => { if (confirm(tr("confirm"))) send({ type: "stop" }); };
 $("copy").onclick = async () => {
+  const invitation = [location.origin + "/remote/#join", issued, $("child").value].join("\n");
   try {
-    await navigator.clipboard.writeText([location.origin + "/remote/", issued, $("child").value].join("\n"));
-    show("copied");
-  } catch { $("child").select(); }
+    await navigator.clipboard.writeText(invitation);
+    $("shareHint").textContent = tr("copied");
+  } catch {
+    $("fallback").value = invitation;
+    $("fallback").hidden = false;
+    $("fallback").select();
+  }
 };
+function requestPair() {
+  return fetch("/api/remote/pair", { method: "POST", headers: { "X-SMC-Pair": "1" } });
+}
+
 $("pair").onclick = async () => {
   $("pair").disabled = true;
   $("code").hidden = true;
   try {
-    const response = await fetch("/api/remote/pair", { method: "POST", headers: { "X-SMC-Pair": "1" } });
+    const response = await requestPair();
     if (response.status === 401) return show("login");
     if (response.status === 409) return show("busy");
     if (!response.ok) throw Error();
@@ -220,4 +296,87 @@ $("compose").onsubmit = e => {
 };
 for (const button of document.querySelectorAll("[data-key]")) {
   button.onclick = () => send({ type: "key", key: button.dataset.key });
+}
+
+if (location.hash === "#join") view("entry");
+
+const setup = /^#mac=(\d{4,5})\.([a-f0-9]{64})$/.exec(location.hash);
+if (setup && +setup[1] >= 1024 && +setup[1] <= 65535) setupMac(setup[1], setup[2]);
+
+function setupMac(port, challenge) {
+  const local = "http://127.0.0.1:" + port;
+  const button = $("confirmMac");
+  view("setup");
+  try {
+    const draft = JSON.parse(localStorage.getItem(targetDraft));
+    if (draft?.until > Date.now() && ["Test", "ChatGPT"].includes(draft.target)) {
+      $("target").value = draft.target;
+      $("target").onchange();
+    }
+  } catch { /* An invalid draft should not prevent pairing. */ }
+  let popup;
+  let timeout;
+  let waiting = false;
+  let verified = false;
+
+  async function checkLogin() {
+    if (waiting) return;
+    try {
+      const response = await fetch("/api/private/status", { cache: "no-store" });
+      const { authenticated } = await response.json();
+      $("login").hidden = authenticated;
+      button.hidden = !authenticated;
+    } catch { finish("closed"); }
+  }
+
+  function finish(error) {
+    clearTimeout(timeout);
+    window.removeEventListener("message", accept);
+    popup?.close();
+    popup = null;
+    waiting = verified = false;
+    button.disabled = false;
+    if (error) show(error);
+    else {
+      window.removeEventListener("focus", checkLogin);
+      history.replaceState(null, "", location.pathname);
+      $("setup").hidden = true;
+    }
+  }
+
+  async function accept(event) {
+    if (!popup || event.origin !== local || event.source !== popup) return;
+    const data = event.data;
+    if (!waiting && typeof data?.proof === "string") {
+      waiting = true;
+      try {
+        if (await routeFor(data.proof) !== challenge) return finish("retryMac");
+        if (event.source !== popup) return;
+        const response = await requestPair();
+        if (event.source !== popup) return;
+        if (response.status === 401) { finish("login"); return checkLogin(); }
+        if (response.status === 409) return finish("busy");
+        if (!response.ok) throw Error();
+        const { key } = await response.json();
+        if (event.source !== popup) return;
+        verified = true;
+        popup.postMessage({ pair: key }, local);
+      } catch { finish("retryMac"); }
+    } else if (verified && /^M-[\w-]{43}$/.test(data?.master)) {
+      localStorage.removeItem(targetDraft);
+      finish();
+      connect("Mac", data.master);
+    } else if (data?.failed) finish("retryMac");
+  }
+
+  button.onclick = () => {
+    button.disabled = true;
+    show("starting");
+    window.addEventListener("message", accept);
+    popup = window.open(local + "/smc-pair/" + challenge, "_blank", "popup,width=420,height=220");
+    if (!popup) return finish("retryMac");
+    timeout = setTimeout(() => finish("retryMac"), 25000);
+  };
+  window.addEventListener("focus", checkLogin);
+  checkLogin();
 }

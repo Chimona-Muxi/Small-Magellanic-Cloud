@@ -17,7 +17,9 @@
 .remote :is(label,p,li) { line-height: 1.65; color: var(--muted); }
 .remote :is(label,strong,input,select) { color: var(--ink); }
 .remote label, #text { flex: 1 1 160px; }
-.remote #join label:nth-child(2) { flex: 2 1 240px; }
+.remote #join label { flex: 1 1 245px; }
+.remote .secret { -webkit-text-security: disc; }
+.remote .launcher { border-top: 1px solid var(--line); margin-top: 20px; }
 .remote label { display: grid; gap: 8px; min-width: 0; }
 .remote :is(input,select,button) { font: inherit; }
 .remote :is(button,summary) { cursor: pointer; }
@@ -45,4 +47,41 @@
 @media (max-width: 640px) {
   .remote #join > *, .remote #issue > *, .remote #text, .remote #share > * { flex-basis: 100%; }
   .remote #compose button { flex-grow: 1; padding: 0 10px; }
+}
+
+.remote .choices { display: grid; gap: 20px; grid-template-columns: 1fr 1fr; }
+.remote .choice {
+  display: grid; justify-items: start; align-content: start; text-align: start;
+  gap: 10px; min-width: 0; color: var(--ink); transition: border-color .16s;
+}
+.remote .choice:hover { border-color: var(--green); }
+.remote .choice svg {
+  width: 36px; height: 36px; color: var(--green); margin-bottom: 16px;
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.remote .choice:last-child svg { color: var(--amber); }
+.remote .choice strong { font-size: 26px; }
+.remote .choice span { color: var(--muted); line-height: 1.6; }
+.remote .back { color: var(--muted); border: none; background: none; padding: 10px 0; margin-bottom: 10px; }
+.remote #picker { margin: 22px 0; max-width: 490px; }
+.remote #picker select { font-weight: 600; }
+.remote #manager #issue { align-items: flex-end; }
+.remote #issue details { flex-basis: 100%; margin: 0; }
+.remote #issue details label { margin-top: 10px; max-width: 460px; }
+.remote #issue .check { display: flex; }
+.remote #share { border: 1px solid var(--green); padding: 18px; border-radius: 10px; }
+.remote #shareHint { flex-basis: 100%; margin: 0; color: var(--ink); }
+.remote #inviteForm { justify-content: flex-end; }
+.remote textarea {
+  display: block; width: 100%; padding: 14px; border: 1px solid var(--line-strong);
+  border-radius: 9px; background: var(--control-surface); color: var(--ink);
+  font: inherit; line-height: 1.6; resize: vertical; overflow-wrap: anywhere;
+}
+.remote textarea::placeholder, .remote input::placeholder { color: var(--muted); }
+.remote button:disabled { opacity: .6; cursor: wait; }
+.remote #stop:disabled { display: none; }
+@media (max-width: 640px) {
+  .remote .choices { grid-template-columns: 1fr; gap: 14px; }
+  .remote .choice svg { margin-bottom: 4px; }
+  .remote #rejoin > *, .remote #inviteForm > * { flex-basis: 100%; }
 }

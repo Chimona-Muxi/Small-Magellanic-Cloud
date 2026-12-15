@@ -37,21 +37,67 @@
     <main class="content-band compact remote">
       <div class="page-title">
         <h1 data-i18n="remote.title">远程浏览器</h1>
-        <p data-i18n="remote.copy">使用房间名和密钥，接入独立的浏览器会话。</p>
       </div>
-      <section class="panel" id="entry">
-        <form id="join" autocomplete="off">
-          <label><span data-i18n="remote.name">房间名</span>
-            <input id="name" required maxlength="40" autocapitalize="off" spellcheck="false" />
-          </label>
-          <label><span data-i18n="remote.key">子密钥或母密钥</span>
-            <input id="key" type="password" required maxlength="64" autocomplete="off" />
-          </label>
-          <button class="button primary" data-i18n="remote.join">连接</button>
+      <div class="choices" id="choices">
+        <button class="panel choice" id="openRoom">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="5" width="26" height="18" rx="3"/><path d="M16 23v5m-6 0h12M12 14h8m-4-4v8"/></svg>
+          <strong data-i18n="remote.host">开房间</strong>
+          <span data-i18n="remote.hostHint"></span>
+        </button>
+        <button class="panel choice" id="joinRoom">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M14 5h11a3 3 0 0 1 3 3v16a3 3 0 0 1-3 3H14M3 16h17m-6-6 6 6-6 6"/></svg>
+          <strong data-i18n="remote.guest">加入房间</strong>
+          <span data-i18n="remote.guestHint"></span>
+        </button>
+      </div>
+      <button class="back" id="back" hidden>← <span data-i18n="remote.back"></span></button>
+      <section class="panel" id="setup" hidden>
+        <h2 data-i18n="remote.setup">配对我的 Mac</h2>
+        <p data-i18n="remote.checkMac"></p>
+        <div class="row">
+          <a class="button primary" id="login" href="/private/" target="_blank" rel="noopener" hidden data-i18n="remote.signIn"></a>
+          <button class="button primary" id="confirmMac" hidden data-i18n="remote.quick"></button>
+        </div>
+      </section>
+      <section class="panel" id="entry" hidden>
+        <h2 data-i18n="remote.guest"></h2>
+        <form id="inviteForm" autocomplete="off">
+          <textarea id="invite" rows="3" required maxlength="500" autocapitalize="off" spellcheck="false" data-i18n-placeholder="remote.paste" data-i18n-aria-label="remote.invite"></textarea>
+          <button class="button primary" data-i18n="remote.guest"></button>
         </form>
+        <details id="manualJoin">
+          <summary data-i18n="remote.manualJoin"></summary>
+          <form id="join" autocomplete="off">
+            <label><span data-i18n="remote.name"></span><input id="name" required maxlength="40" autocapitalize="off" spellcheck="false" /></label>
+            <label><span data-i18n="remote.guestKey"></span><input id="key" class="secret" autocapitalize="off" spellcheck="false" required maxlength="64" autocomplete="off" /></label>
+            <button class="button primary" data-i18n="remote.join"></button>
+          </form>
+        </details>
         <p data-i18n="remote.trust"></p>
+      </section>
+      <section class="panel" id="host" hidden>
+        <h2 data-i18n="remote.host"></h2>
+        <div id="picker">
+          <label><span data-i18n="remote.choose"></span>
+            <select id="target"><option value="Test" data-i18n="remote.test"></option><option>ChatGPT</option></select>
+          </label>
+          <p id="notice" hidden data-i18n="remote.notice"></p>
+        </div>
+        <div class="launcher">
+          <h3 data-i18n="remote.setup"></h3>
+          <code>启动远程浏览器.command</code>
+          <p data-i18n="remote.launch"></p>
+        </div>
+        <details id="resume">
+          <summary data-i18n="remote.resume"></summary>
+          <form id="rejoin" autocomplete="off">
+            <label><span data-i18n="remote.name"></span><input id="adminRoom" value="Mac" required maxlength="40" spellcheck="false" /></label>
+            <label><span data-i18n="remote.master"></span><input id="master" class="secret" required maxlength="64" autocapitalize="off" spellcheck="false" autocomplete="off" /></label>
+            <button class="button" data-i18n="remote.join"></button>
+          </form>
+        </details>
         <details>
-          <summary data-i18n="remote.setup">配对我的 Mac</summary>
+          <summary data-i18n="remote.manual">手动配对</summary>
           <p data-i18n="remote.help"></p>
           <code>npm run remote:host</code>
           <div class="row">
@@ -64,20 +110,21 @@
       <section class="panel" id="manager" hidden>
         <div class="row"><h2 id="adminName"></h2><button class="button" id="stop" data-i18n="remote.stop"></button></div>
         <form id="issue" autocomplete="off">
-          <label><span data-i18n="remote.name"></span><input required id="room" maxlength="40" /></label>
-          <label><span data-i18n="remote.target"></span>
-            <select id="target"><option value="Test" data-i18n="remote.test"></option><option>ChatGPT</option></select>
-          </label>
-          <label><span data-i18n="remote.duration"></span>
-            <select id="minutes"><option>15</option><option selected>30</option><option>60</option><option>120</option></select>
-          </label>
+          <label><span data-i18n="remote.name"></span><input id="room" maxlength="40" data-i18n-placeholder="remote.optional" /></label>
           <button class="button primary" data-i18n="remote.issue"></button>
-          <label class="check"><input id="approval" type="checkbox" checked /><span data-i18n="remote.review"></span></label>
+          <details>
+            <summary data-i18n="remote.more"></summary>
+            <label><span data-i18n="remote.duration"></span>
+              <select id="minutes"><option>15</option><option selected>30</option><option>60</option><option>120</option></select>
+            </label>
+            <label class="check"><input id="approval" type="checkbox" checked /><span data-i18n="remote.review"></span></label>
+          </details>
         </form>
-        <p id="notice" hidden data-i18n="remote.notice"></p>
         <div id="share" hidden>
-          <label><strong id="issued"></strong><input id="child" readonly data-i18n-aria-label="remote.key" /></label>
-          <button class="button" id="copy" data-i18n="remote.copyKey"></button>
+          <p id="shareHint" data-i18n="remote.share"></p>
+          <label><strong id="issued"></strong><input id="child" readonly data-i18n-aria-label="remote.guestKey" /></label>
+          <button class="button primary" id="copy" data-i18n="remote.copyKey"></button>
+          <textarea id="fallback" hidden readonly rows="3" data-i18n-aria-label="remote.invite"></textarea>
         </div>
         <p data-i18n="remote.limit"></p>
         <ul id="rooms"></ul>

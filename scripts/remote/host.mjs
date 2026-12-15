@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { execFile } from "node:child_process";
+import { pairingBridge } from "./pairing.mjs";
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { WebSocket } from "ws";
@@ -188,7 +190,40 @@ export async function connectHost(address, pair, name, browser, onReady, log = c
   return socket;
 }
 
+async function quickStart() {
+  const origin = "https://smallmagellaniccloud.cyou";
+  const browser = await launchBrowser();
+  let socket;
+  const bridge = await pairingBridge(origin, token => new Promise((resolve, reject) => {
+    connectHost(origin, token, "Mac", browser, master => {
+      console.log("已连接，网页会自动打开管理面板。保持此窗口运行，按 Ctrl+C 停止。");
+      console.log("仅在重新连接时使用，切勿分享。管理房间名 Mac，母密钥 " + master);
+      resolve(master);
+    }).then(ws => {
+      socket = ws;
+      ws.on("close", () => {
+        console.log("连接已结束。如需重新配对，请再次双击启动远程浏览器。");
+        reject(Error("closed"));
+      });
+    }).catch(error => { browser.close(); reject(error); });
+  }), () => {
+    console.log("五分钟内未完成配对，请再次双击启动远程浏览器。");
+    browser.close();
+  });
+  process.once("SIGINT", () => {
+    bridge.close();
+    socket?.terminate();
+    browser.close();
+  });
+  console.log("请在自动打开的网页确认配对。无需在终端输入内容。");
+  console.log("网页未打开？请在本机浏览器打开下方地址（五分钟内有效）：\n" + bridge.url);
+  execFile("/usr/bin/open", [bridge.url], error => {
+    if (error) console.log("请手动打开上方地址。");
+  });
+}
+
 async function main() {
+  if (process.argv.includes("--quick")) return quickStart();
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
   const name = (await terminal.question("设置管理房间名（1–40 个字符）：")).trim();
   const [origin, pair] = (await terminal.question("粘贴本站「远程浏览器」生成的配对码：")).trim().split("|");
