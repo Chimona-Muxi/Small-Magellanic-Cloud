@@ -6,6 +6,7 @@
   <title data-i18n="remote.title">远程浏览器 · Small Magellanic Cloud</title>
   <link rel="icon" href="/favicon.png" type="image/png" />
   <link rel="stylesheet" href="/styles.css?v=20261215" />
+  <link rel="stylesheet" href="/remote/viewer.css" />
   <meta name="referrer" content="no-referrer" />
   <meta name="robots" content="noindex,nofollow" />
   <link rel="stylesheet" href="/remote/remote.css?v=20261215" />
@@ -51,67 +52,88 @@
         </button>
       </div>
       <button class="back" id="back" hidden>← <span data-i18n="remote.back"></span></button>
-      <section class="panel" id="setup" hidden>
-        <h2 data-i18n="remote.setup">配对我的 Mac</h2>
-        <p data-i18n="remote.checkMac"></p>
-        <div class="row">
-          <a class="button primary" id="login" href="/private/" target="_blank" rel="noopener" hidden data-i18n="remote.signIn"></a>
-          <button class="button primary" id="confirmMac" hidden data-i18n="remote.quick"></button>
+      <p id="status" role="status" hidden></p>
+      <a class="button primary" id="login" href="/private/" target="_blank" rel="noopener" hidden data-i18n="remote.signIn"></a>
+      <section class="panel" id="host" hidden>
+        <h2 data-i18n="remote.choose"></h2>
+        <div class="options">
+          <button id="pick" class="option">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="5" width="26" height="22" rx="3"/><path d="M3 11h26M8 8h1m3 0h1M16 23v-8m-4 4 4-4 4 4"/></svg>
+            <strong data-i18n="remote.pick"></strong>
+            <span data-i18n="remote.watch"></span>
+          </button>
+          <button id="control" class="option">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="5" width="26" height="22" rx="3"/><path d="M3 11h26M8 8h1m3 0h1m2 6 7 4-3 1-1 3z"/></svg>
+            <strong data-i18n="remote.isolated"></strong>
+            <span><span data-i18n="remote.control"></span> · ChatGPT</span>
+          </button>
         </div>
+        <p data-i18n="remote.watchHint"></p>
+      </section>
+      <section class="panel" id="launch" hidden>
+        <h2 data-i18n="remote.setup"></h2>
+        <p data-i18n="remote.launchHint"></p>
+        <code>启动远程浏览器.command</code>
+        <details>
+          <summary data-i18n="remote.resume"></summary>
+          <form id="rejoin" autocomplete="off">
+            <input type="text" class="secret" id="master" data-i18n-placeholder="remote.master" data-i18n-aria-label="remote.master" required autocomplete="off" spellcheck="false" />
+            <button class="button" data-i18n="remote.join"></button>
+          </form>
+        </details>
+        <details>
+          <summary data-i18n="remote.manual"></summary>
+          <p data-i18n="remote.help"></p>
+          <div class="row">
+            <button class="button" id="pair" data-i18n="remote.pair"></button>
+            <input id="code" readonly hidden data-i18n-aria-label="remote.manual" />
+          </div>
+        </details>
+      </section>
+      <section class="panel" id="setup" hidden>
+        <h2 data-i18n="remote.setup"></h2>
+        <p data-i18n="remote.checkMac"></p>
+        <button class="button primary" id="confirmMac" disabled data-i18n="remote.quick"></button>
       </section>
       <section class="panel" id="entry" hidden>
-        <h2 data-i18n="remote.guest"></h2>
+        <h2 id="invited"></h2>
         <form id="inviteForm" autocomplete="off">
-          <textarea id="invite" rows="3" required maxlength="500" autocapitalize="off" spellcheck="false" data-i18n-placeholder="remote.paste" data-i18n-aria-label="remote.invite"></textarea>
+          <textarea id="invite" rows="2" spellcheck="false" autocorrect="off" autocapitalize="off" data-i18n-aria-label="remote.invite" data-i18n-placeholder="remote.paste"></textarea>
           <button class="button primary" data-i18n="remote.guest"></button>
         </form>
         <details id="manualJoin">
           <summary data-i18n="remote.manualJoin"></summary>
           <form id="join" autocomplete="off">
-            <label><span data-i18n="remote.name"></span><input id="name" required maxlength="40" autocapitalize="off" spellcheck="false" /></label>
-            <label><span data-i18n="remote.guestKey"></span><input id="key" class="secret" autocapitalize="off" spellcheck="false" required maxlength="64" autocomplete="off" /></label>
-            <button class="button primary" data-i18n="remote.join"></button>
+            <input id="room" maxlength="40" required autocomplete="off" data-i18n-placeholder="remote.name" data-i18n-aria-label="remote.name" />
+            <input id="key" class="secret" required autocomplete="off" spellcheck="false" data-i18n-placeholder="remote.guestKey" data-i18n-aria-label="remote.guestKey" />
+            <button class="button" data-i18n="remote.guest"></button>
           </form>
         </details>
         <p data-i18n="remote.trust"></p>
       </section>
-      <section class="panel" id="host" hidden>
-        <h2 data-i18n="remote.host"></h2>
-        <div id="picker">
-          <label><span data-i18n="remote.choose"></span>
-            <select id="target"><option value="Test" data-i18n="remote.test"></option><option>ChatGPT</option></select>
+      <section id="manager" hidden>
+        <div class="row bar">
+          <strong id="device"></strong>
+          <button class="button" id="leaveHost"></button>
+        </div>
+        <div id="preview" hidden></div>
+        <div id="rooms" aria-live="polite"></div>
+        <input id="fallback" readonly hidden data-i18n-aria-label="remote.invite" />
+        <div id="additional" class="row" hidden>
+          <button class="button" id="another" data-i18n="remote.another"></button>
+          <button class="button" id="stop" data-i18n="remote.stop"></button>
+        </div>
+        <form id="issue" class="panel" autocomplete="off">
+          <label id="picker"><span data-i18n="remote.choose"></span>
+            <select id="target">
+              <option value="Test" data-i18n="remote.test"></option>
+              <option value="ChatGPT">ChatGPT</option>
+            </select>
           </label>
-          <p id="notice" hidden data-i18n="remote.notice"></p>
-        </div>
-        <div class="launcher">
-          <h3 data-i18n="remote.setup"></h3>
-          <code>启动远程浏览器.command</code>
-          <p data-i18n="remote.launch"></p>
-        </div>
-        <details id="resume">
-          <summary data-i18n="remote.resume"></summary>
-          <form id="rejoin" autocomplete="off">
-            <label><span data-i18n="remote.name"></span><input id="adminRoom" value="Mac" required maxlength="40" spellcheck="false" /></label>
-            <label><span data-i18n="remote.master"></span><input id="master" class="secret" required maxlength="64" autocapitalize="off" spellcheck="false" autocomplete="off" /></label>
-            <button class="button" data-i18n="remote.join"></button>
-          </form>
-        </details>
-        <details>
-          <summary data-i18n="remote.manual">手动配对</summary>
-          <p data-i18n="remote.help"></p>
-          <code>npm run remote:host</code>
-          <div class="row">
-            <a class="button" href="/private/" target="_blank" rel="noopener" data-i18n="module.private.title">私人空间</a>
-            <button class="button" id="pair" data-i18n="remote.pair"></button>
-          </div>
-          <input id="code" readonly hidden data-i18n-aria-label="remote.pair" />
-        </details>
-      </section>
-      <section class="panel" id="manager" hidden>
-        <div class="row"><h2 id="adminName"></h2><button class="button" id="stop" data-i18n="remote.stop"></button></div>
-        <form id="issue" autocomplete="off">
-          <label><span data-i18n="remote.name"></span><input id="room" maxlength="40" data-i18n-placeholder="remote.optional" /></label>
-          <button class="button primary" data-i18n="remote.issue"></button>
+          <p id="notice" data-i18n="remote.notice" hidden></p>
+          <label><span data-i18n="remote.name"></span>
+            <input id="label" maxlength="40" autocomplete="off" data-i18n-placeholder="remote.optional" />
+          </label>
           <details>
             <summary data-i18n="remote.more"></summary>
             <label><span data-i18n="remote.duration"></span>
@@ -119,31 +141,18 @@
             </label>
             <label class="check"><input id="approval" type="checkbox" checked /><span data-i18n="remote.review"></span></label>
           </details>
+          <button class="button primary" data-i18n="remote.issue"></button>
         </form>
-        <div id="share" hidden>
-          <p id="shareHint" data-i18n="remote.share"></p>
-          <label><strong id="issued"></strong><input id="child" readonly data-i18n-aria-label="remote.guestKey" /></label>
-          <button class="button primary" id="copy" data-i18n="remote.copyKey"></button>
-          <textarea id="fallback" hidden readonly rows="3" data-i18n-aria-label="remote.invite"></textarea>
-        </div>
-        <p data-i18n="remote.limit"></p>
-        <ul id="rooms"></ul>
       </section>
       <section id="guest" hidden>
-        <div class="row"><strong id="session"></strong><span id="domain"></span><span id="expires"></span></div>
-        <p id="check" hidden data-i18n="remote.notice"></p>
-        <img id="screen" tabindex="0" width="1100" height="750" hidden draggable="false" data-i18n-aria-label="remote.title" alt="" />
-        <form id="compose" hidden autocomplete="off">
-          <input id="text" maxlength="4096" autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-placeholder="remote.text" data-i18n-aria-label="remote.text" />
-          <button class="button primary" data-i18n="remote.insert"></button>
-          <button class="button" type="button" data-key="Backspace">⌫</button>
-          <button class="button" type="button" data-key="Enter">Enter ↵</button>
-        </form>
+        <div class="row bar">
+          <strong id="session"></strong>
+          <button class="button" id="leave" data-i18n="remote.leave"></button>
+        </div>
+        <p id="progress"></p>
+        <div id="viewer" hidden></div>
+        <p id="warning" data-i18n="remote.notice" hidden></p>
       </section>
-      <div class="row">
-        <p id="status" role="status"></p>
-        <button id="leave" class="button" hidden data-i18n="remote.leave"></button>
-      </div>
     </main>
   </div>
   <script type="module" src="/site.mjs?v=20261215"></script>

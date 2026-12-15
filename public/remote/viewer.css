@@ -1,0 +1,63 @@
+#viewer { min-width: 0; margin: 16px auto 0; max-width: 1100px; }
+#viewer .viewer-frame {
+  background: var(--panel-solid);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+#viewer #domain {
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--line);
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+#viewer #screen {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1100 / 750;
+  cursor: crosshair;
+  touch-action: pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+#viewer #screen[tabindex="-1"] {
+  aspect-ratio: auto;
+  cursor: default;
+  touch-action: auto;
+  pointer-events: none;
+}
+#viewer #compose[hidden] { display: none; }
+#viewer #screen:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
+
+#viewer #compose {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 0;
+}
+#viewer #text {
+  min-width: 0;
+  width: 100%;
+  height: 46px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--ink);
+  background: var(--control-surface);
+}
+#viewer #text::placeholder { color: var(--muted); }
+#viewer #compose button { min-height: 46px; min-width: 46px; }
+@media (max-width: 780px) {
+  #viewer #compose { grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
+  #viewer #text { grid-column: 1 / -1; }
+  #viewer #compose button { padding: 0 12px; overflow-wrap: anywhere; }
+}

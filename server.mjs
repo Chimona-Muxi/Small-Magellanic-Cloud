@@ -1,4 +1,4 @@
-import { attachRemote } from "./remote.mjs";
+import { remoteHandler } from "./remote.mjs";
 import { createTransfers } from "./transfers.mjs";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
@@ -2843,14 +2843,7 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url || "/", `http://${req.headers.host || `${host}:${port}`}`);
 
-    if (url.pathname === "/api/remote/pair") {
-      if (req.method !== "POST" || !req.headers.origin || !sameOrigin(req) || req.headers["x-smc-pair"] !== "1") {
-        return privateJson(res, 403, {});
-      }
-      if (!await requirePrivateSession(req, res)) return;
-      const key = remote.pair();
-      return privateJson(res, key ? 200 : 409, { key });
-    }
+    if (url.pathname.startsWith("/api/remote/")) return await handleRemote(req, res, url);
     if (url.pathname.startsWith("/remote/")) {
       res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
       res.setHeader("X-Content-Type-Options", "nosniff");
@@ -2886,7 +2879,7 @@ const server = createServer(async (req, res) => {
   }
 });
 
-const remote = attachRemote(server, sameOrigin);
+const handleRemote = remoteHandler({ sameOrigin, requirePrivateSession, readBufferBody, privateJson });
 
 server.listen(port, host, () => {
   console.log("Small Magellanic Cloud 已启动：");

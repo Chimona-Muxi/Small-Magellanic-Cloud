@@ -1,0 +1,94 @@
+import { channel, credential, digest, randomId, retry } from "./channel.mjs";
+
+export function readInvite(text, origin) {
+  const lines = text.trim().split(/\r?\n/).map(line => line.trim());
+  let name, key;
+  if (lines.length === 1) {
+    const url = new URL(lines[0]);
+    if (url.origin !== origin || url.pathname !== "/remote/") throw Error("badInvite");
+    const fields = new URLSearchParams(url.hash.slice(1));
+    name = fields.get("room");
+    key = fields.get("key");
+  } else {
+    if ([origin + "/remote/", origin + "/remote/#join"].includes(lines[0])) lines.shift();
+    if (lines.length !== 2) throw Error("badInvite");
+    [name, key] = lines;
+  }
+  if (!name || !key?.startsWith("G-")) throw Error("badInvite");
+  credential(name, key);
+  return { name, key };
+}
+
+export function connect(api, name, key, { update, state, end }) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const id = randomId();
+  let cipher, joined = false, pending = 0;
+  let queue = Promise.resolve();
+  let events = [];
+  let timer;
+
+  function close(reason) {
+    if (signal.aborted) return;
+    controller.abort();
+    clearTimeout(timer);
+    events = [];
+    if (joined) api("leave", { id }, { keepalive: true, timeout: 3000 }).catch(() => {});
+    if (reason) end(reason);
+  }
+
+  function call(action, data) {
+    return retry(() => api(action, { id, ...data }, { signal }), signal, () => state("reconnecting"));
+  }
+
+  async function transmit(message) {
+    signal.throwIfAborted();
+    const packet = await cipher.seal(message);
+    await call("send", packet);
+  }
+
+  function send(message) {
+    if (!cipher || signal.aborted) return;
+    if (pending >= 24) return close("overload");
+    pending++;
+    queue = queue.then(() => transmit(message)).catch(err => close(err.message)).finally(() => pending--);
+  }
+
+  function flush() {
+    clearTimeout(timer);
+    timer = null;
+    if (events.length) send({ events: events.splice(0) });
+  }
+
+  function input(event) {
+    if (signal.aborted) return;
+    if (event.type === "text" && event.text.length > 1) {
+      flush();
+      return send({ events: [event] });
+    }
+    events.push(event);
+    if (events.length === 32) flush();
+    else timer ??= setTimeout(flush, 35);
+  }
+
+  async function run() {
+    const secret = credential(name, key);
+    const { nonce } = await call("join", { route: await digest(secret) });
+    joined = true;
+    cipher = await channel(secret, id, nonce, false);
+    await transmit({ type: "join" });
+    let seq = 0;
+    while (!signal.aborted) {
+      const packet = await call("poll", { seq });
+      signal.throwIfAborted();
+      state("online");
+      if (!packet.seq) continue;
+      const message = await cipher.open(packet);
+      signal.throwIfAborted();
+      seq = packet.seq;
+      update(message);
+    }
+  }
+  run().catch(err => close(err.message));
+  return { send, input, close };
+}

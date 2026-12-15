@@ -1,102 +1,226 @@
 import { randomBytes } from "node:crypto";
-import { WebSocketServer, WebSocket } from "ws";
 
 const token = () => randomBytes(32).toString("base64url");
-const pairingLifetimeMs = 30 * 60 * 1000;
-const routePattern = /^[\da-f]{64}$/;
+const idOK = value => typeof value === "string" && /^[\w-]{43}$/.test(value);
+const routeOK = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const positive = n => Number.isSafeInteger(n) && n > 0;
+const reasons = new Set(["denied", "expired", "revoked", "failed", "ended", "invalidKey", "noApproval"]);
+const minute = 60000;
+const lease = 90000;
+const waitMs = 7000;
 
-// A single paired Mac owns all routes. The relay never receives a passkey.
-export function attachRemote(server, sameOrigin) {
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024, perMessageDeflate: false });
-  let pair;
-  let host;
-  let routes = new Set();
-  const peers = new Map();
+function fail(error, status = 400) {
+  throw Object.assign(new Error(error), { status });
+}
 
-  server.on("upgrade", (req, socket, head) => {
-    if (req.url !== "/api/remote/socket" || !sameOrigin(req) || sockets.clients.size >= 32) {
-      return socket.destroy();
+// One replaceable waiter per endpoint. Dropped HTTP responses are harmless:
+// commands stay queued until acknowledged, and frames are complete snapshots.
+function waitForChange(item, res) {
+  item.wake?.();
+  return new Promise(resolve => {
+    function done() {
+      clearTimeout(timer);
+      res.off("close", done);
+      item.wake = null;
+      resolve();
     }
-    sockets.handleUpgrade(req, socket, head, ws => sockets.emit("connection", ws, req));
+    const timer = setTimeout(done, waitMs);
+    item.wake = done;
+    res.once("close", done);
+    if (res.destroyed) done();
   });
+}
 
-  function send(ws, data) {
-    if (ws?.readyState !== WebSocket.OPEN) return;
-    if (ws.bufferedAmount > 2 ** 21) return ws.terminate();
-    ws.send(JSON.stringify(data));
+export function createRelay({ now = Date.now } = {}) {
+  const hosts = new Map();
+  const peers = new Map();
+  const ended = new Map();
+  const retired = new Map();
+  let pair;
+
+  function changed(host) {
+    host.revision++;
+    host.wake?.();
   }
 
-  const check = setInterval(() => {
-    for (const ws of sockets.clients) {
-      if (!ws.alive) ws.terminate();
-      else {
-        ws.alive = false;
-        ws.ping();
+  function remember(map, key, reason) {
+    map.set(key, { reason, until: now() + 10 * minute });
+    if (map.size > 512) map.delete(map.keys().next().value);
+  }
+
+  function disconnect(peer, reason) {
+    if (!peers.delete(peer.id)) return;
+    remember(ended, peer.id, reason);
+    peer.host.peers.delete(peer.id);
+    peer.wake?.();
+    changed(peer.host);
+  }
+
+  function removeHost(host, reason) {
+    hosts.delete(host.token);
+    for (const route of host.routes.keys()) remember(retired, route, reason);
+    for (const peer of host.peers.values()) disconnect(peer, reason);
+    host.wake?.();
+  }
+
+  function prune() {
+    for (const map of [ended, retired]) {
+      for (const [key, item] of map) if (item.until <= now()) map.delete(key);
+    }
+    for (const host of hosts.values()) {
+      if (now() - host.seen >= lease) removeHost(host, "offline");
+      else for (const [route, until] of host.routes) {
+        if (until <= now()) {
+          host.routes.delete(route);
+          remember(retired, route, "expired");
+        }
       }
     }
-  }, 10000);
-  check.unref();
-  server.on("close", () => clearInterval(check));
+    for (const peer of peers.values()) {
+      if (!peer.host.routes.has(peer.route)) disconnect(peer, "expired");
+      else if (now() - peer.seen >= lease) disconnect(peer, "ended");
+    }
+  }
 
-  sockets.on("connection", (ws, req) => {
-    const timer = setTimeout(() => ws.terminate(), 5000);
-    ws.alive = true;
-    ws.on("pong", () => { ws.alive = true; });
-    ws.on("error", () => ws.terminate());
-    let id;
-    let start = 0;
-    let count = 0;
-    ws.on("message", raw => {
-      if (ws.readyState !== WebSocket.OPEN) return;
-      if (Date.now() - start >= 1000) { count = 0; start = Date.now(); }
-      if (++count > (ws === host ? 500 : 100) || (ws !== host && raw.length > 32768)) return ws.terminate();
-      let msg;
-      try { msg = JSON.parse(raw); } catch { return ws.terminate(); }
-      if (!msg || typeof msg !== "object") return ws.terminate();
-      if (ws === host) {
-        if (Array.isArray(msg.routes) && msg.routes.length <= 9 &&
-            msg.routes.every(route => typeof route === "string" && routePattern.test(route))) {
-          routes = new Set(msg.routes);
-          for (const peer of peers.values()) if (!routes.has(peer.route)) peer.close(4001);
-        } else {
-          const peer = peers.get(msg.id);
-          if (msg.close) peer?.close(4001);
-          else if (typeof msg.box === "string") send(peer, { box: msg.box });
-        }
-      } else if (id) {
-        if (typeof msg.box !== "string") return ws.terminate();
-        send(host, { id, box: msg.box });
-      } else if (!req.headers.origin && pair && pair.until > Date.now() && msg.pair === pair.key && !host) {
-        clearTimeout(timer);
-        host = ws;
-        pair = null;
-        send(ws, { paired: true });
-      } else if (req.headers.origin && host && routes.has(msg.route) &&
-          ![...peers.values()].some(p => p.route === msg.route)) {
-        clearTimeout(timer);
-        id = token();
-        ws.route = msg.route;
-        peers.set(id, ws);
-        send(host, { id, route: msg.route });
-      } else ws.close(4001);
+  function register({ code, token: secret, root }, local) {
+    if (!idOK(secret) || !routeOK(root)) fail("invalidKey");
+    const existing = hosts.get(secret);
+    if (existing?.root === root) return {};
+    if (existing || hosts.size >= 4) fail("busy", 409);
+    if (!local) {
+      if (!pair || pair.until <= now() || code !== pair.key) fail("pairExpired", 403);
+      pair = null;
+    }
+    hosts.set(secret, {
+      token: secret, root, seen: now(), revision: 1, version: 0,
+      routes: new Map([[root, Infinity]]), peers: new Map()
     });
+    return {};
+  }
 
-    ws.on("close", () => {
-      clearTimeout(timer);
-      if (ws === host) {
-        host = null;
-        routes.clear();
-        for (const peer of peers.values()) peer.terminate();
-        peers.clear();
-      } else if (id && peers.delete(id)) send(host, { id, close: true });
-    });
-  });
+  function join({ id, route }) {
+    if (!idOK(id) || !routeOK(route)) fail("invalidKey");
+    const prior = peers.get(id);
+    if (prior?.route === route) return { nonce: prior.nonce };
+    if (prior || ended.has(id)) fail(ended.get(id)?.reason || "occupied", 409);
+    const host = [...hosts.values()].find(h => h.routes.has(route));
+    if (!host) fail(retired.get(route)?.reason || (hosts.size ? "invalidKey" : "offline"), 404);
+    if (now() - host.seen > 25000) fail("offline", 503);
+    if ([...host.peers.values()].some(p => p.route === route)) fail("occupied", 409);
+    const peer = {
+      id, nonce: token(), route, host, seen: now(), inbox: [], received: 0, seq: 0
+    };
+    peers.set(id, peer);
+    host.peers.set(id, peer);
+    changed(host);
+    return { nonce: peer.nonce };
+  }
 
-  return {
-    pair() {
-      if (host) return null;
-      pair = { key: token(), until: Date.now() + pairingLifetimeMs };
-      return pair.key;
+  async function dispatch(action, body, res) {
+    prune();
+    if (action === "pair") {
+      pair = { key: token(), until: now() + 30 * minute };
+      return pair;
+    }
+    if (action === "register" || action === "share") return register(body, action === "share");
+    if (action === "join") return join(body);
+
+    const { id, seq, box } = body;
+    const peer = peers.get(id);
+    if (["poll", "send", "leave"].includes(action)) {
+      if (!peer) fail(ended.get(id)?.reason || "ended", 410);
+      if (action === "leave") {
+        disconnect(peer, "ended");
+        return {};
+      }
+      peer.seen = now();
+      if (action === "send") {
+        if (!positive(seq) || typeof box !== "string" || box.length > 48000) fail("invalid");
+        if (seq <= peer.received) return {};
+        if (seq !== peer.received + 1 || peer.inbox.length >= 20) fail("overload", 429);
+        peer.inbox.push({ seq, box });
+        peer.received = seq;
+        changed(peer.host);
+        return {};
+      }
+      if (peer.seq === seq) await waitForChange(peer, res);
+      if (!peers.has(id)) fail(ended.get(id)?.reason || "ended", 410);
+      if (now() - peer.host.seen > 25000) fail("reconnecting", 503);
+      return peer.seq > seq ? { seq: peer.seq, box: peer.box } : {};
+    }
+
+    const host = hosts.get(body.token);
+    if (!host) fail("restart", 410);
+    if (action === "stop") {
+      removeHost(host, "ended");
+      return {};
+    }
+    if (action === "routes") {
+      if (!positive(body.version) || !Array.isArray(body.rooms) || body.rooms.length > 8) fail("invalid");
+      if (body.version <= host.version) return {};
+      const routes = new Map([[host.root, Infinity]]);
+      for (const room of body.rooms) {
+        if (!routeOK(room?.route) || !positive(room.until) || room.route === host.root) fail("invalid");
+        routes.set(room.route, room.until);
+      }
+      for (const [route, until] of host.routes) {
+        if (!routes.has(route)) remember(retired, route, until <= now() ? "expired" : "revoked");
+      }
+      host.routes = routes;
+      host.version = body.version;
+      for (const p of host.peers.values()) {
+        if (!routes.has(p.route)) disconnect(p, retired.get(p.route)?.reason || "revoked");
+      }
+      return {};
+    }
+    if (action === "sync") {
+      host.seen = now();
+      for (const p of host.peers.values()) {
+        const ack = body.ack?.[p.id];
+        if (positive(ack)) p.inbox = p.inbox.filter(msg => msg.seq > ack);
+      }
+      if (body.revision === host.revision) await waitForChange(host, res);
+      if (!hosts.has(host.token)) fail("restart", 410);
+      return {
+        revision: host.revision,
+        peers: Array.from(host.peers.values(), ({ id, route, nonce, inbox }) => ({ id, route, nonce, inbox }))
+      };
+    }
+    if (!peer || peer.host !== host) fail("ended", 410);
+    if (action === "drop") {
+      disconnect(peer, reasons.has(body.reason) ? body.reason : "ended");
+      return {};
+    }
+    if (action !== "publish" || !positive(seq) || typeof box !== "string" || box.length > 800000) fail("invalid");
+    if (seq > peer.seq) {
+      peer.seq = seq;
+      peer.box = box;
+      peer.wake?.();
+    }
+    return {};
+  }
+
+  return { dispatch, prune };
+}
+
+export function remoteHandler({ sameOrigin, requirePrivateSession, readBufferBody, privateJson }) {
+  const relay = createRelay();
+  setInterval(relay.prune, 5000).unref();
+  return async function handle(req, res, url) {
+    const action = url.pathname.slice("/api/remote/".length);
+    if (req.method !== "POST" || !sameOrigin(req) || req.headers["x-smc-remote"] !== "2") {
+      return privateJson(res, 403, { error: "invalid" });
+    }
+    if (action === "pair" || action === "share") {
+      if (!req.headers.origin) return privateJson(res, 403, { error: "login" });
+      if (!await requirePrivateSession(req, res)) return;
+    }
+    try {
+      const body = JSON.parse(await readBufferBody(req, action === "publish" ? 820000 : 52000));
+      const result = await relay.dispatch(action, body, res);
+      if (!res.destroyed) privateJson(res, 200, result);
+    } catch (error) {
+      if (!res.destroyed) privateJson(res, error.status || 400, { error: error.status ? error.message : "invalid" });
     }
   };
 }

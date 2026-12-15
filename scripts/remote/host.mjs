@@ -1,248 +1,145 @@
-import { randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
-import { pairingBridge } from "./pairing.mjs";
-import { createInterface } from "node:readline/promises";
+import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
-import { WebSocket } from "ws";
-import { credential, channel, routeFor, salt } from "../../public/remote/channel.mjs";
+import { transport } from "../../public/remote/channel.mjs";
+import { startHost } from "../../public/remote/host.mjs";
 import { launchBrowser, openRoom, targets } from "./browser.mjs";
+import { pairingBridge } from "./pairing.mjs";
 
-const key = prefix => prefix + "-" + randomBytes(32).toString("base64url");
-const minute = 60000;
+const site = "https://smallmagellaniccloud.cyou";
 
-export async function connectHost(address, pair, name, browser, onReady, log = console.log) {
-  const url = new URL(address);
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname))) {
-    throw Error("HTTPS required");
-  }
-  const master = key("M");
-  const secret = credential(name, master);
-  const root = await routeFor(secret);
-  const rooms = new Map();
-  const peers = new Map();
-  let manager;
-  const socket = new WebSocket(url.origin.replace(/^http/, "ws") + "/api/remote/socket",
-    { maxPayload: 65536, handshakeTimeout: 15000, perMessageDeflate: false });
-  const send = msg => {
-    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
-  };
-  const publish = () => send({ routes: [root, ...rooms.keys()] });
-  function report(extra = {}) {
-    manager?.write({ rooms: [...rooms.values()].map(({ name, target, until, approval, peer }) =>
-      ({ name, target, until, approval, status: peer?.status || "idle", request: peer?.id })), ...extra });
-  }
+export async function connectMac(origin, code, browser, { state, log } = {}) {
+  const url = URL.canParse(origin) && new URL(origin);
+  const local = url && url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
+  if (!url || origin !== url.origin || (!local && origin !== site)) throw Error("invalidSite");
+  if (typeof code !== "string" || !/^[\w-]{43}$/.test(code)) throw Error("pairExpired");
 
-  function drop(peer) {
-    if (!peers.delete(peer.id)) return;
-    clearTimeout(peer.timer);
-    clearTimeout(peer.frameTimer);
-    if (peer === manager) manager = null;
-    peer.controller?.abort();
-    if (peer.room?.peer === peer) {
-      peer.room.peer = null;
-      log("已断开 · " + peer.room.name);
-      report();
-    }
-    send({ id: peer.id, close: true });
-  }
-
-  function revoke(route) {
-    const room = rooms.get(route);
-    if (!room) return;
-    rooms.delete(route);
-    if (room.peer) drop(room.peer);
-    publish();
-    report();
-  }
-
-  async function stream(peer) {
-    if (!peers.has(peer.id) || !peer.session) return;
-    try {
-      if (socket.bufferedAmount < 500000 && !peer.awaiting) {
-        const { image, domain } = await peer.session.frame();
-        if (!peers.has(peer.id)) return;
-        if (!peer.last || !image.equals(peer.last) || domain !== peer.domain) {
-          peer.last = image;
-          peer.domain = domain;
-          peer.awaiting = true;
-          peer.write({ image: image.toString("base64"), domain });
+  return startHost({
+    api: transport(origin), code, name: "Mac", targets, state, log,
+    async open(target, signal) {
+      const session = await openRoom(browser, target, signal);
+      return {
+        ...session,
+        async frame() {
+          const { domain, image } = await session.frame();
+          return { domain, image: image.toString("base64") };
         }
-      }
-      peer.frameTimer = setTimeout(() => stream(peer), 160);
-    } catch { drop(peer); }
-  }
-
-  async function start(peer) {
-    clearTimeout(peer.timer);
-    peer.status = "starting";
-    peer.write({ status: peer.status, target: peer.room.target, until: peer.room.until });
-    report();
-    try {
-      peer.controller = new AbortController();
-      const session = await openRoom(browser, peer.room.target, peer.controller.signal);
-      if (!peers.has(peer.id)) return await session.close();
-      peer.session = session;
-      peer.status = "active";
-      log("已接入 · " + peer.room.name + " · " + peer.room.target);
-      report();
-      stream(peer);
-    } catch {
-      await peer.write({ error: "failed" });
-      drop(peer);
+      };
     }
-  }
-
-  async function manage(msg) {
-    if (msg.type === "issue") {
-      const name = typeof msg.name === "string" && msg.name.trim().normalize("NFC");
-      if (!name || name.length > 40 || /[\p{Cc}\p{Cf}]/u.test(name) || rooms.size >= 8 ||
-          [...rooms.values()].some(room => room.name === name) ||
-          !targets.includes(msg.target) || ![15, 30, 60, 120].includes(msg.minutes)) {
-        return report({ error: "invalid" });
-      }
-      const child = key("G");
-      const secret = credential(name, child);
-      const route = await routeFor(secret);
-      rooms.set(route, { name, secret, target: msg.target, approval: msg.approval !== false, until: Date.now() + minute * msg.minutes });
-      publish();
-      report({ child, name });
-      return;
-    }
-    for (const [route, room] of rooms) {
-      if (msg.type === "stop" || (msg.type === "revoke" && room.name === msg.name)) revoke(route);
-      else if (room.peer?.status === "pending" && room.peer.id === msg.request) {
-        if (msg.type === "approve") start(room.peer);
-        if (msg.type === "deny") drop(room.peer);
-      }
-    }
-  }
-
-  async function receive(peer, box) {
-    if (!peer.cipher) {
-      peer.cipher = await channel(peer.secret, peer.salt, box, true);
-      return;
-    }
-    const msg = await peer.cipher.open(box);
-    if (!peers.has(peer.id)) return;
-    if (!peer.status) {
-      if (msg.type !== "join") return drop(peer);
-      clearTimeout(peer.timer);
-      if (!peer.room) {
-        manager = peer;
-        peer.status = "manager";
-        return report();
-      }
-      if (peer.room.peer || peer.room.until <= Date.now()) return drop(peer);
-      peer.room.peer = peer;
-      if (!peer.room.approval) return void start(peer);
-      peer.status = "pending";
-      peer.timer = setTimeout(() => drop(peer), 2 * minute);
-      peer.write({ status: "pending", target: peer.room.target, until: peer.room.until });
-      return report();
-    }
-    if (peer === manager) return manage(msg);
-    if (peer.status !== "active" || Date.now() >= peer.room.until) return;
-    if (msg.type === "ack") peer.awaiting = false;
-    else await peer.session.input(msg);
-  }
-
-  function join(id, route) {
-    const room = rooms.get(route);
-    if (route !== root && !room) return send({ id, close: true });
-    const peer = { id, room, secret: room?.secret || secret, salt: salt(), queue: Promise.resolve(), out: Promise.resolve() };
-    peer.write = payload => {
-      peer.out = peer.out.then(async () => {
-        if (peers.has(id)) send({ id, box: await peer.cipher.seal(payload) });
-      }).catch(() => drop(peer));
-      return peer.out;
-    };
-    peers.set(id, peer);
-    peer.timer = setTimeout(() => drop(peer), 10000);
-    send({ id, box: peer.salt });
-  }
-
-  let lastPing = Date.now();
-  const tick = setInterval(() => {
-    if (Date.now() - lastPing > 30000) return socket.terminate();
-    for (const [route, room] of rooms) if (room.until <= Date.now()) revoke(route);
-  }, 500);
-  socket.on("ping", () => { lastPing = Date.now(); });
-  socket.on("open", () => send({ pair }));
-  socket.on("message", raw => {
-    try {
-      const { paired, id, route, box, close } = JSON.parse(raw);
-      if (paired) { publish(); return onReady(master); }
-      if (route) return join(id, route);
-      const peer = peers.get(id);
-      if (!peer) return;
-      if (close) return drop(peer);
-      peer.queue = peer.queue.then(() => peers.has(id) && receive(peer, box)).catch(() => drop(peer));
-    } catch { socket.terminate(); }
-  });
-  socket.on("error", () => socket.terminate());
-  socket.on("close", () => {
-    clearInterval(tick);
-    for (const peer of peers.values()) drop(peer);
-    rooms.clear();
-    browser.close().catch(() => {});
-  });
-  browser.on("disconnected", () => socket.terminate());
-  return socket;
-}
-
-async function quickStart() {
-  const origin = "https://smallmagellaniccloud.cyou";
-  const browser = await launchBrowser();
-  let socket;
-  const bridge = await pairingBridge(origin, token => new Promise((resolve, reject) => {
-    connectHost(origin, token, "Mac", browser, master => {
-      console.log("已连接，网页会自动打开管理面板。保持此窗口运行，按 Ctrl+C 停止。");
-      console.log("仅在重新连接时使用，切勿分享。管理房间名 Mac，母密钥 " + master);
-      resolve(master);
-    }).then(ws => {
-      socket = ws;
-      ws.on("close", () => {
-        console.log("连接已结束。如需重新配对，请再次双击启动远程浏览器。");
-        reject(Error("closed"));
-      });
-    }).catch(error => { browser.close(); reject(error); });
-  }), () => {
-    console.log("五分钟内未完成配对，请再次双击启动远程浏览器。");
-    browser.close();
-  });
-  process.once("SIGINT", () => {
-    bridge.close();
-    socket?.terminate();
-    browser.close();
-  });
-  console.log("请在自动打开的网页确认配对。无需在终端输入内容。");
-  console.log("网页未打开？请在本机浏览器打开下方地址（五分钟内有效）：\n" + bridge.url);
-  execFile("/usr/bin/open", [bridge.url], error => {
-    if (error) console.log("请手动打开上方地址。");
   });
 }
 
-async function main() {
-  if (process.argv.includes("--quick")) return quickStart();
-  const terminal = createInterface({ input: process.stdin, output: process.stdout });
-  const name = (await terminal.question("设置管理房间名（1–40 个字符）：")).trim();
-  const [origin, pair] = (await terminal.question("粘贴本站「远程浏览器」生成的配对码：")).trim().split("|");
-  terminal.close();
-  if (!name || name.length > 40 || /[\p{Cc}\p{Cf}]/u.test(name) || !/^[A-Za-z0-9_-]{43}$/.test(pair)) throw Error("invalid");
-  console.log("仅连接你自己的站点，请核对地址：" + origin);
+const errors = {
+  invalidSite: "站点地址不匹配，请从本站复制完整的配对码。",
+  pairExpired: "配对码已失效，请重新生成。",
+  busy: "在线主机已满，请停止不再使用的主机，稍后再试。",
+  network: "暂时无法连接网站，请检查 Mac 的网络。",
+  restart: "网站服务已重启。",
+  offline: "未能恢复与网站的连接。",
+  browser: "独立浏览器已退出。",
+  timeout: "30 分钟内未完成配对。"
+};
+
+async function main(quick) {
   const browser = await launchBrowser();
-  try {
-    const socket = await connectHost(origin, pair, name, browser, master => {
-      console.log("已配对 · " + name + "\n母密钥（仅自己保管）：" + master + "\n保持终端运行。按 Ctrl+C 结束所有会话并注销全部密钥。");
+  // Disable echo and history so pasting a manual pairing code never leaves
+  // a copy on the terminal screen or in readline's in-memory history.
+  const terminal = createInterface({
+    input: process.stdin, terminal: Boolean(process.stdin.isTTY), historySize: 0,
+    output: new Writable({ write(_chunk, _encoding, done) { done(); } })
+  });
+  let bridge;
+  let host;
+  let connecting = false;
+  let stopped = false;
+
+  async function stop(reason = "ended") {
+    if (stopped) return;
+    stopped = true;
+    bridge?.close();
+    terminal.close();
+    if (reason === "ended") console.log("远程浏览器已停止。");
+    else console.error((errors[reason] || "连接已结束。") + "请重新双击「启动远程浏览器.command」。");
+    await Promise.allSettled([host?.shutdown(), browser.close()]);
+  }
+
+  const quit = () => stop();
+  process.once("SIGINT", quit);
+  process.once("SIGTERM", quit);
+  process.once("SIGHUP", quit);
+  terminal.once("SIGINT", quit);
+  if (process.stdin.isTTY) terminal.once("close", quit);
+  browser.once("disconnected", () => stop("browser"));
+
+  function state(status) {
+    if (stopped) return;
+    if (status === "reconnecting") console.log("连接暂时中断，正在自动重连，请保持此窗口打开。");
+    else if (status === "online") {
+      if (host) console.log("连接已恢复。");
+    } else void stop(status);
+  }
+
+  async function pair(origin, code) {
+    if (connecting || stopped || host) throw Error("busy");
+    connecting = true;
+    try {
+      const session = await connectMac(origin, code, browser, { state, log: console.log });
+      if (stopped) {
+        await session.shutdown();
+        throw Error("ended");
+      }
+      host = session;
+      console.log("Mac 已在线。保持此窗口运行，按 Ctrl+C 停止。");
+      if (quick) console.log("请在网页中创建房间。需要恢复管理时，输入 m 并回车查看母密钥。");
+      else console.log("输入 m 并回车查看母密钥，在网页用管理房间名 Mac 恢复管理。");
+      return session.master;
+    } catch (error) {
+      if (!stopped) console.error((errors[error.message] || "配对失败。") +
+        (quick ? "请在网页重试确认配对。" : "请重新粘贴配对码并回车。"));
+      throw error;
+    } finally {
+      connecting = false;
+    }
+  }
+
+  function openPage() {
+    execFile("/usr/bin/open", [bridge.url], error => {
+      if (error && !stopped) console.error("无法自动打开网页。请检查默认浏览器，再输入 r 并回车重试。");
     });
-    process.once("SIGINT", () => socket.terminate());
-    socket.on("close", () => console.log("连接已结束。如未配对成功，请检查地址和配对码。"));
-  } catch (error) { await browser.close(); throw error; }
+  }
+
+  terminal.on("line", raw => {
+    if (stopped || connecting) return;
+    const line = raw.trim();
+    if (host) {
+      if (line === "m") console.log("母密钥仅自己使用，请勿分享或截图。\n" + host.master);
+    } else if (quick) {
+      if (bridge && line === "r") openPage();
+    } else {
+      const [origin, code, ...extra] = line.split("|");
+      if (extra.length || !origin || !code) return console.error("请粘贴完整配对码并回车。");
+      pair(origin, code).catch(() => {}); // The terminal stays open for another attempt.
+    }
+  });
+
+  if (!quick) {
+    console.log("粘贴网页生成的完整配对码并回车。输入内容会隐藏。");
+    return;
+  }
+  try {
+    bridge = await pairingBridge(site, code => pair(site, code), () => stop("timeout"));
+    if (stopped) return bridge.close();
+    console.log("请在网页确认配对，30 分钟内有效。要重新打开网页，输入 r 并回车。");
+    openPage();
+  } catch {
+    await stop("pairing");
+  }
 }
 
 if (pathToFileURL(process.argv[1] || "").href === import.meta.url) {
-  main().catch(() => {
-    console.error("无法启动。请检查管理名称、配对码、Node 版本及 Chromium 安装。");
+  main(process.argv.includes("--quick")).catch(() => {
+    console.error("无法启动独立浏览器，请检查 Node.js、Playwright 和 Chromium 安装。");
     process.exitCode = 1;
   });
 }

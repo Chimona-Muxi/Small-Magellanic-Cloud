@@ -15,9 +15,6 @@
     "start": "node server.mjs",
     "remote:host": "node scripts/remote/host.mjs"
   },
-  "dependencies": {
-    "ws": "8.23.2"
-  },
   "devDependencies": {
     "playwright": "1.61.1"
   }
