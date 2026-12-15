@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, scryptSync } from "node:crypto";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { WebSocket } from "ws";
+import { attachRemote } from "../remote.mjs";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,6 +13,37 @@ import { channel, credential, routeFor, salt } from "../public/remote/channel.mj
 import { launchBrowser, allowed } from "../scripts/remote/browser.mjs";
 import { pairingBridge } from "../scripts/remote/pairing.mjs";
 import { connectHost } from "../scripts/remote/host.mjs";
+
+test("pair codes last 30 minutes and are invalidated on replacement or use", { timeout: 10000 }, async t => {
+  const server = createServer();
+  const relay = attachRemote(server, () => true);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  async function accepted(pair) {
+    const socket = new WebSocket("ws://127.0.0.1:" + server.address().port + "/api/remote/socket");
+    let paired = false;
+    socket.on("open", () => socket.send(JSON.stringify({ pair })));
+    socket.on("message", raw => {
+      paired = JSON.parse(raw).paired;
+      socket.close();
+    });
+    await once(socket, "close");
+    return paired;
+  }
+  const old = relay.pair();
+  const key = relay.pair();
+  assert.equal(await accepted(old), false);
+  now += 30 * 60000 - 1;
+  assert.equal(await accepted(key), true);
+  assert.equal(await accepted(key), false);
+  const expired = relay.pair();
+  assert.ok(expired);
+  now += 30 * 60000;
+  assert.equal(await accepted(expired), false);
+});
 
 test("room and key are both required, messages are direction and sequence bound", async () => {
   const key = "G-" + randomBytes(32).toString("base64url");

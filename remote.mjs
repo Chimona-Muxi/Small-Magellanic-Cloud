@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
 
 const token = () => randomBytes(32).toString("base64url");
+const pairingLifetimeMs = 30 * 60 * 1000;
 const routePattern = /^[\da-f]{64}$/;
 
 // A single paired Mac owns all routes. The relay never receives a passkey.
@@ -94,7 +95,7 @@ export function attachRemote(server, sameOrigin) {
   return {
     pair() {
       if (host) return null;
-      pair = { key: token(), until: Date.now() + 120000 };
+      pair = { key: token(), until: Date.now() + pairingLifetimeMs };
       return pair.key;
     }
   };
