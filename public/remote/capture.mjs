@@ -1,3 +1,5 @@
+import { fitSource, frameBytes, maxEdge } from "./quality.mjs";
+
 // Browser hints differ across platforms. Verify the selected track itself
 // before showing a preview and again before sending every frame.
 function surfaceKind(stream, track) {
@@ -9,23 +11,41 @@ function surfaceKind(stream, track) {
   return kind;
 }
 
-function snapshot(video, canvas, context) {
-  const width = video.videoWidth;
-  const height = video.videoHeight;
-  if (video.readyState < 2 || !width || !height) throw Error("captureFailed");
-  let scale = Math.min(1, 1600 / Math.max(width, height));
-  for (const quality of [0.8, 0.72, 0.65, 0.55]) {
+function encode(canvas, type, quality) {
+  return new Promise(resolve => canvas.toBlob(resolve, type, quality));
+}
+
+function base64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onerror = () => reject(Error("captureFailed"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+// Text and diagrams usually fit losslessly. Preserve the dimensions of
+// photos first, and only reduce resolution if even JPEG exceeds the budget.
+async function snapshot(video, canvas, context, validate) {
+  const { videoWidth, videoHeight } = video;
+  if (video.readyState < 2 || !videoWidth || !videoHeight) throw Error("captureFailed");
+  const [width, height] = fitSource(videoWidth, videoHeight);
+  for (const scale of [1, .8, .6, .4, .25]) {
+    validate();
     const w = Math.max(1, Math.round(width * scale));
     const h = Math.max(1, Math.round(height * scale));
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
+    context.imageSmoothingQuality = "high";
     context.drawImage(video, 0, 0, w, h);
-    const url = canvas.toDataURL("image/jpeg", quality);
-    if (!url.startsWith("data:image/jpeg;base64,")) throw Error("captureFailed");
-    const image = url.slice(url.indexOf(",") + 1);
-    // Four base64 characters encode up to three JPEG bytes.
-    if (image.length && image.length <= 480000) return image;
-    scale *= 0.75;
+    for (const quality of scale === 1 ? [null, .96, .87, .76] : [.87, .74]) {
+      validate();
+      const blob = await encode(canvas, quality ? "image/jpeg" : "image/png", quality);
+      if (!blob?.size || blob.size > frameBytes) continue;
+      const image = await base64(blob);
+      validate();
+      return { image, format: blob.type === "image/png" ? "png" : "jpeg", domain: "Share" };
+    }
   }
   throw Error("captureFailed");
 }
@@ -42,7 +62,10 @@ export async function chooseSurface(onEnded) {
   try {
     stream = await devices.getDisplayMedia({
       audio: false,
-      video: { frameRate: { ideal: 8, max: 12 } },
+      video: {
+        width: { ideal: maxEdge }, height: { ideal: maxEdge },
+        frameRate: { ideal: 15, max: 24 }
+      },
       selfBrowserSurface: "exclude",
       monitorTypeSurfaces: "exclude",
       surfaceSwitching: "exclude"
@@ -78,6 +101,7 @@ export async function chooseSurface(onEnded) {
 
   try {
     const kind = surfaceKind(stream, track);
+    if ("contentHint" in track) track.contentHint = "detail";
     const context = canvas.getContext("2d", { alpha: false });
     if (!context) throw Error("captureFailed");
     function validate() {
@@ -107,7 +131,7 @@ export async function chooseSurface(onEnded) {
     async function frame() {
       try {
         validate();
-        return { image: snapshot(preview, canvas, context), domain: "Share" };
+        return await snapshot(preview, canvas, context, validate);
       } catch (error) {
         end();
         throw Error(error.message === "unsafeSurface" ? "unsafeSurface" : "captureFailed");

@@ -1,3 +1,5 @@
+import { chunkEnvelope, maxChunks } from "./public/remote/file-limits.mjs";
+import { envelopeLimit } from "./public/remote/quality.mjs";
 import { randomBytes } from "node:crypto";
 
 const token = () => randomBytes(32).toString("base64url");
@@ -53,6 +55,13 @@ export function createRelay({ now = Date.now } = {}) {
     remember(ended, peer.id, reason);
     peer.host.peers.delete(peer.id);
     peer.wake?.();
+    if (peer.files) {
+      for (const slot of peer.files) {
+        slot.file = null;
+        slot.wake?.();
+      }
+      peer.files = null;
+    }
     changed(peer.host);
   }
 
@@ -77,6 +86,7 @@ export function createRelay({ now = Date.now } = {}) {
       }
     }
     for (const peer of peers.values()) {
+      for (const slot of peer.files || []) if (slot.file?.until <= now()) slot.file = null;
       if (!peer.host.routes.has(peer.route)) disconnect(peer, "expired");
       else if (now() - peer.seen >= lease) disconnect(peer, "ended");
     }
@@ -92,7 +102,7 @@ export function createRelay({ now = Date.now } = {}) {
       pair = null;
     }
     hosts.set(secret, {
-      token: secret, root, seen: now(), revision: 1, version: 0,
+      token: secret, root, local, seen: now(), revision: 1, version: 0,
       routes: new Map([[root, Infinity]]), peers: new Map()
     });
     return {};
@@ -116,6 +126,46 @@ export function createRelay({ now = Date.now } = {}) {
     return { nonce: peer.nonce };
   }
 
+  async function attachment(peer, body, res) {
+    if (!peer?.files || (body.token !== undefined && body.token !== peer.host.token)) fail("ended", 410);
+    const sender = body.token === undefined ? 0 : 1;
+    const { op, file, index, count, box } = body;
+    const slot = peer.files[op === "put" || op === "cancel" ? sender : 1 - sender];
+    if (op === "wait") {
+      if (!slot.file?.complete) await waitForChange(slot, res);
+      if (!peer.files) fail("ended", 410);
+      const current = slot.file;
+      return current?.complete ? { file: current.id, box: current.parts[0] } : {};
+    }
+    if (!idOK(file)) fail("invalid");
+    if (op === "put") {
+      if (!positive(count) || count > maxChunks || !Number.isInteger(index) || index < 0 || index > count ||
+          typeof box !== "string" || !box.length || box.length > (index ? chunkEnvelope : 4096)) fail("invalid");
+      if (!index && (!slot.file || slot.file.until <= now())) {
+        slot.file = { id: file, count, parts: [], complete: false };
+      }
+      const entry = slot.file;
+      if (entry?.id !== file) fail("occupied", 409);
+      if (entry.count !== count || index > entry.parts.length) fail("invalid");
+      if (index < entry.parts.length) {
+        if (entry.parts[index] !== box) fail("invalid");
+        return {};
+      }
+      entry.parts.push(box);
+      entry.complete = index === count;
+      entry.until = now() + (entry.complete ? 10 * minute : lease);
+      if (entry.complete) slot.wake?.();
+      return {};
+    }
+    if (slot.file?.id !== file) fail("expired", 410);
+    if (op === "dismiss" || op === "cancel") {
+      slot.file = null;
+      return {};
+    }
+    if (op !== "get" || !slot.file.complete || !positive(index) || index > slot.file.count) fail("invalid");
+    return { box: slot.file.parts[index] };
+  }
+
   async function dispatch(action, body, res) {
     prune();
     if (action === "pair") {
@@ -127,6 +177,7 @@ export function createRelay({ now = Date.now } = {}) {
 
     const { id, seq, box } = body;
     const peer = peers.get(id);
+    if (action === "file") return attachment(peer, body, res);
     if (["poll", "send", "leave"].includes(action)) {
       if (!peer) fail(ended.get(id)?.reason || "ended", 410);
       if (action === "leave") {
@@ -191,8 +242,10 @@ export function createRelay({ now = Date.now } = {}) {
       disconnect(peer, reasons.has(body.reason) ? body.reason : "ended");
       return {};
     }
-    if (action !== "publish" || !positive(seq) || typeof box !== "string" || box.length > 800000) fail("invalid");
+    if (action !== "publish" || !positive(seq) || typeof box !== "string" || box.length > envelopeLimit) fail("invalid");
     if (seq > peer.seq) {
+      if (body.allowFiles && host.local && peer.route !== host.root && !peer.files &&
+          ![...host.peers.values()].some(other => other.files)) peer.files = [{}, {}];
       peer.seq = seq;
       peer.box = box;
       peer.wake?.();
@@ -216,7 +269,8 @@ export function remoteHandler({ sameOrigin, requirePrivateSession, readBufferBod
       if (!await requirePrivateSession(req, res)) return;
     }
     try {
-      const body = JSON.parse(await readBufferBody(req, action === "publish" ? 820000 : 52000));
+      const limit = action === "publish" ? envelopeLimit : action === "file" ? chunkEnvelope : 51000;
+      const body = JSON.parse(await readBufferBody(req, limit + 1024));
       const result = await relay.dispatch(action, body, res);
       if (!res.destroyed) privateJson(res, 200, result);
     } catch (error) {

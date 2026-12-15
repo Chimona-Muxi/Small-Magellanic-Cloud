@@ -34,7 +34,7 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
   async function publish(peer, payload) {
     if (peer.abort.signal.aborted) return;
     const packet = await peer.cipher.seal(payload);
-    await retry(() => api("publish", { token, id: peer.id, ...packet }, { signal: peer.abort.signal }),
+    await retry(() => api("publish", { token, id: peer.id, allowFiles: Boolean(payload.transfer), ...packet }, { signal: peer.abort.signal }),
       peer.abort.signal, () => status(false));
   }
 
@@ -50,6 +50,10 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
     if (manager) {
       const current = manager;
       publish(current, snapshot).catch(() => drop(current));
+    }
+    if (sharing) {
+      const active = [...peers.values()].find(p => p.status === "active" && p.transfer);
+      if (active) snapshot.transfer = { ...active.transfer, token };
     }
     update?.(snapshot);
   }
@@ -87,11 +91,13 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
       abort.signal.throwIfAborted();
       peer.session = await open(room.target, abort.signal);
       if (abort.signal.aborted) return peer.session.close?.();
+      if (sharing) peer.transfer = { id: peer.id, secret: randomId() };
       let last;
       while (!abort.signal.aborted) {
-        const { image, domain } = await peer.session.frame();
+        const { image, domain, format } = await peer.session.frame();
+        if (abort.signal.aborted || room.until <= Date.now()) return;
         if (image !== last) {
-          await publish(peer, { status: "active", target: room.target, until: room.until, image, domain });
+          await publish(peer, { status: "active", target: room.target, until: room.until, image, domain, format, transfer: peer.transfer });
           last = image;
           if (peer.status !== "active") {
             peer.status = "active";
@@ -99,7 +105,7 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
             report();
           }
         }
-        await delay(sharing ? 250 : 160);
+        await delay(sharing ? 100 : 120);
       }
     } catch (error) {
       if (!abort.signal.aborted) drop(peer, error.message === "network" ? "ended" : "failed");

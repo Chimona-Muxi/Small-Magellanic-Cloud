@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { fitSource, frameBytes } from "../public/remote/quality.mjs";
 import { chooseSurface } from "../public/remote/capture.mjs";
 
 // No camera, display picker or real screen is used in these tests.
@@ -19,7 +20,7 @@ function setup(t, kind = "browser") {
   });
   const canvas = {
     getContext: () => ({ drawImage() {} }),
-    toDataURL: () => "data:image/jpeg;base64," + "A".repeat(canvas.width > 1200 ? 500000 : 200000)
+    toBlob(done, type) { done({ size: 2048, type }); }
   };
   const devices = {
     async getDisplayMedia(options) {
@@ -30,6 +31,12 @@ function setup(t, kind = "browser") {
     }
   };
   const mocks = {
+    FileReader: class {
+      readAsDataURL(blob) {
+        this.result = "data:" + blob.type + ";base64,AAAA";
+        this.onload();
+      }
+    },
     navigator: { mediaDevices: devices, userActivation: { isActive: true } },
     location: { origin: "https://example.org" },
     window: new EventTarget(),
@@ -52,7 +59,9 @@ test("window capture keeps aspect ratio, limits size and stops without notifying
   assert.equal(session.kind, "window");
   assert.equal(session.preview, video);
   assert.ok(video.playsInline && video.autoplay && video.muted);
-  const { image, domain } = await session.frame();
+  const { image, domain, format } = await session.frame();
+  assert.equal(format, "png");
+  assert.equal(canvas.width, 1920);
   assert.equal(domain, "Share");
   assert.ok(Buffer.from(image, "base64").length <= 360000);
   assert.equal(canvas.width / canvas.height, 16 / 9);
@@ -94,5 +103,34 @@ test("ending or switching to an unsafe surface stops all frame delivery", async 
   assert.equal(ended, 1);
   track.dispatchEvent(new Event("ended"));
   assert.equal(ended, 1);
+  await assert.rejects(session.frame(), /captureFailed/);
+});
+
+test("4K sources keep native pixels, oversized frames fall back to JPEG then scale", async t => {
+  const { canvas, video } = setup(t);
+  video.videoWidth = 3840;
+  video.videoHeight = 2160;
+  assert.deepEqual(fitSource(3840, 2160), [3840, 2160]);
+  assert.deepEqual(fitSource(7680, 4320), [4096, 2304]);
+  assert.deepEqual(fitSource(600, 900), [600, 900]);
+  const session = await chooseSurface();
+  assert.equal((await session.frame()).format, "png");
+  assert.equal(canvas.width, 3840);
+  canvas.toBlob = (done, type) => done({ type, size: type === "image/png" ? frameBytes + 1 : 1024 });
+  assert.equal((await session.frame()).format, "jpeg");
+  assert.equal(canvas.width, 3840);
+  canvas.toBlob = (done, type) => done({ type, size: canvas.width > 3200 ? frameBytes + 1 : 1024 });
+  assert.equal((await session.frame()).format, "jpeg");
+  assert.equal(canvas.width, 3072);
+  session.close();
+});
+
+test("ending a share during encoding never returns the last frame", async t => {
+  const { canvas, track } = setup(t);
+  const session = await chooseSurface(() => {});
+  canvas.toBlob = (done, type) => {
+    track.dispatchEvent(new Event("ended"));
+    done({ type, size: 1024 });
+  };
   await assert.rejects(session.frame(), /captureFailed/);
 });

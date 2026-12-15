@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title data-i18n="remote.title">远程浏览器 · Small Magellanic Cloud</title>
+  <title data-i18n="remote.title">屏幕共享 · Small Magellanic Cloud</title>
   <link rel="icon" href="/favicon.png" type="image/png" />
   <link rel="stylesheet" href="/styles.css?v=20261215" />
   <link rel="stylesheet" href="/remote/viewer.css" />
@@ -37,7 +37,7 @@
 
     <main class="content-band compact remote">
       <div class="page-title">
-        <h1 data-i18n="remote.title">远程浏览器</h1>
+        <h1 data-i18n="remote.title">屏幕共享</h1>
       </div>
       <div class="choices" id="choices">
         <button class="panel choice" id="openRoom">
@@ -62,13 +62,20 @@
             <strong data-i18n="remote.pick"></strong>
             <span data-i18n="remote.watch"></span>
           </button>
-          <button id="control" class="option">
-            <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="5" width="26" height="22" rx="3"/><path d="M3 11h26M8 8h1m3 0h1m2 6 7 4-3 1-1 3z"/></svg>
-            <strong data-i18n="remote.isolated"></strong>
-            <span><span data-i18n="remote.control"></span> · ChatGPT</span>
-          </button>
+          <p data-i18n="remote.watchHint"></p>
+          <details>
+            <summary data-i18n="remote.settings"></summary>
+            <label><span data-i18n="remote.name"></span>
+              <input id="shareName" maxlength="40" autocomplete="off" data-i18n-placeholder="remote.optional" />
+            </label>
+            <label><span data-i18n="remote.duration"></span>
+              <select id="shareMinutes"><option>15</option><option selected>30</option><option>60</option><option>120</option></select>
+            </label>
+          </details>
         </div>
-        <p data-i18n="remote.watchHint"></p>
+        <button id="control" class="secondary">
+          <span data-i18n="remote.isolated"></span> <span aria-hidden="true">→</span>
+        </button>
       </section>
       <section class="panel" id="launch" hidden>
         <h2 data-i18n="remote.setup"></h2>
@@ -101,14 +108,6 @@
           <textarea id="invite" rows="2" spellcheck="false" autocorrect="off" autocapitalize="off" data-i18n-aria-label="remote.invite" data-i18n-placeholder="remote.paste"></textarea>
           <button class="button primary" data-i18n="remote.guest"></button>
         </form>
-        <details id="manualJoin">
-          <summary data-i18n="remote.manualJoin"></summary>
-          <form id="join" autocomplete="off">
-            <input id="room" maxlength="40" required autocomplete="off" data-i18n-placeholder="remote.name" data-i18n-aria-label="remote.name" />
-            <input id="key" class="secret" required autocomplete="off" spellcheck="false" data-i18n-placeholder="remote.guestKey" data-i18n-aria-label="remote.guestKey" />
-            <button class="button" data-i18n="remote.guest"></button>
-          </form>
-        </details>
         <p data-i18n="remote.trust"></p>
       </section>
       <section id="manager" hidden>
@@ -116,7 +115,10 @@
           <strong id="device"></strong>
           <button class="button" id="leaveHost"></button>
         </div>
-        <div id="preview" hidden></div>
+        <div id="preview" class="stage" hidden>
+          <div class="picture" id="source"></div>
+          <div class="readout" id="resolution"></div>
+        </div>
         <div id="rooms" aria-live="polite"></div>
         <input id="fallback" readonly hidden data-i18n-aria-label="remote.invite" />
         <div id="additional" class="row" hidden>
@@ -150,7 +152,7 @@
           <button class="button" id="leave" data-i18n="remote.leave"></button>
         </div>
         <p id="progress"></p>
-        <div id="viewer" hidden></div>
+        <div id="viewer" class="stage" hidden></div>
         <p id="warning" data-i18n="remote.notice" hidden></p>
       </section>
     </main>

@@ -1,4 +1,4 @@
-.remote { max-width: 980px; margin: auto; }
+.remote { max-width: 940px; margin: auto; }
 .remote [hidden] { display: none !important; }
 .remote .page-title h1 { font-size: clamp(34px, 5vw, 56px); line-height: 1.14; }
 .remote .panel {
@@ -18,7 +18,7 @@
 .remote button:disabled { opacity: .55; cursor: wait; }
 .remote :focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
 .remote .button:hover { transform: none; }
-.remote :is(.choices,.options) { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
+.remote .choices { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
 .remote :is(.choice,.option) {
   display: grid; justify-items: start; align-content: start; text-align: start;
   gap: 9px; min-width: 0; color: var(--ink); transition: border-color .16s;
@@ -28,12 +28,28 @@
   width: 34px; height: 34px; color: var(--green); margin-bottom: 14px;
   fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
 }
-.remote :is(.choice,.option):last-child svg { color: var(--amber); }
+.remote .choice:last-child svg { color: var(--amber); }
 .remote .choice strong { font-size: 25px; }
 .remote :is(.choice,.option) > span { color: var(--muted); line-height: 1.5; }
-.remote .options { margin-top: 22px; }
-.remote .option { background: var(--control-surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
-.remote .option strong { font-size: 18px; }
+.remote .options { margin-top: 18px; }
+.remote .option {
+  width: 100%; grid-template-columns: auto minmax(0,1fr) auto; align-items: center;
+  background: var(--control-surface); border: 1px solid var(--line);
+  border-radius: 12px; padding: 22px; gap: 16px;
+}
+.remote .option svg { margin: 0; }
+.remote .option strong { font-size: 19px; }
+.remote .option > span { font-size: 14px; }
+.remote .secondary {
+  display: flex; align-items: center; justify-content: space-between;
+  width: 100%; margin-top: 14px; padding: 16px 0 0;
+  border: 0; border-top: 1px solid var(--line); color: var(--muted); background: none;
+}
+.remote :is(.secondary,summary,.back):hover { color: var(--ink); }
+.remote #entry textarea { flex: 1 1 100%; resize: none; }
+.remote #inviteForm button { width: 100%; }
+.remote :is(#entry,#host,#launch,#setup) { max-width: 650px; margin-inline: auto; }
+.remote:has(:is(#entry,#host,#launch,#setup):not([hidden])) { max-width: calc(650px + 12vw); }
 .remote .back { color: var(--muted); border: none; background: none; padding: 6px 0; margin-bottom: 14px; }
 .remote #status { margin: 0 0 16px; color: var(--ink); }
 .remote :is(#login,#setup button) { margin: 14px 0; }
@@ -60,23 +76,36 @@
 .remote details label { margin-top: 14px; }
 .remote label.check { display: flex; align-items: center; cursor: pointer; }
 .remote .check input { width: 18px; height: 18px; accent-color: var(--green); }
-.remote #preview { border-radius: 12px; background: #080b0d; overflow: hidden; }
-.remote video { display: block; width: 100%; max-height: 28vh; object-fit: contain; }
 .remote #rooms article { margin-top: 16px; }
 .remote #rooms article.pending { border-color: var(--green); }
 .remote #rooms strong { font-size: 21px; }
 .remote #rooms p { margin-top: 6px; }
 .remote #fallback { width: 100%; margin-top: 12px; }
-.remote:has(#guest:not([hidden])) { max-width: 1360px; padding-top: 100px; }
-.remote:has(#guest:not([hidden])) .page-title { display: none; }
-.remote #viewer #compose { display: grid; }
+.remote:has(#guest:not([hidden])) { max-width: 1800px; padding: 98px clamp(12px, 3vw, 48px) 22px; }
+.remote:has(:is(#guest,#manager):not([hidden])) .page-title { display: none; }
+.remote:has(#manager:not([hidden])) { padding-top: 104px; }
+.remote #manager:has(#preview:not([hidden])) article {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px;
+  align-items: center; padding: 20px 24px;
+}
+.remote #manager:has(#preview:not([hidden])) article .row {
+  grid-column: 2; grid-row: 1 / 4; margin: 0;
+}
+.remote #manager:has(#preview:not([hidden])) article p { margin: 0; }
+.remote #manager:has(#preview:not([hidden])) article p:last-of-type { font-size: 14px; }
+.remote #manager:has(#preview:not([hidden])) article.pending p { color: var(--ink); }
+.remote .option:disabled { cursor: default; }
 @media (max-width: 680px) {
   main.remote.content-band.compact, main.remote:has(#guest:not([hidden])) { padding-top: 26px; }
   .remote .page-title { margin-bottom: 22px; }
-  .remote :is(.choices,.options) { grid-template-columns: 1fr; gap: 12px; }
+  .remote .choices { grid-template-columns: 1fr; gap: 12px; }
   .remote :is(.choice,.option) { grid-template-columns: auto 1fr; gap: 4px 16px; align-items: center; }
   .remote :is(.choice,.option) svg { grid-row: span 2; margin: 0; }
   .remote .choice strong { font-size: 21px; }
-  .remote :is(#join,#inviteForm,#rejoin) > * { flex-basis: 100%; }
+  .remote .option { padding: 16px; }
+  .remote .option strong { font-size: 17px; }
+  .remote #manager:has(#preview:not([hidden])) article { display: block; padding: 16px; }
+  .remote #manager:has(#preview:not([hidden])) article .row { margin-top: 14px; }
+  .remote :is(#inviteForm,#rejoin) > * { flex-basis: 100%; }
   .remote .row:not(.bar) > button { flex-grow: 1; }
 }

@@ -1,63 +1,137 @@
-#viewer { min-width: 0; margin: 16px auto 0; max-width: 1100px; }
-#viewer .viewer-frame {
-  background: var(--panel-solid);
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
+html:has(.stage.expanded), body:has(.stage.expanded) { overflow: hidden; overscroll-behavior: none; }
+.remote .stage {
+  --aspect: 1.466667;
+  position: relative;
+  color: white;
+  background: #050709;
+  border-radius: 14px;
   overflow: hidden;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  isolation: isolate;
+  min-width: 0;
 }
-
-#viewer #domain {
-  padding: 9px 16px;
-  border-bottom: 1px solid var(--line);
-  text-align: center;
-  color: var(--muted);
-  font-size: 14px;
-  overflow-wrap: anywhere;
-}
-
-#viewer #screen {
-  display: block;
+.remote .picture {
+  display: grid;
+  place-items: center;
+  position: relative;
+  min-height: 0;
   width: 100%;
+}
+.remote #screen, .remote .picture video {
+  display: block;
+  width: min(100%, calc(68vh * var(--aspect)));
   height: auto;
-  aspect-ratio: 1100 / 750;
+  object-fit: contain;
+}
+.remote #preview .picture video { width: min(100%, calc(40vh * var(--aspect))); }
+.remote .stage.expanded {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  border-radius: 0;
+  z-index: 1000;
+  background: #000;
+}
+.remote .stage.expanded .picture { flex: 1; container-type: size; }
+.remote .stage.expanded #screen,
+.remote #preview.expanded .picture video {
+  width: min(100vw, calc(100vh * var(--aspect)));
+  width: min(100cqw, calc(100cqh * var(--aspect)));
+}
+.remote .stage .expand, .remote .readout {
+  border: 1px solid #ffffff38;
+  background: #080e13cc;
+  border-radius: 10px;
+  color: #fff;
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.remote .stage .expand {
+  right: max(10px, env(safe-area-inset-right));
+  top: max(10px, env(safe-area-inset-top));
+  width: 42px;
+  height: 42px;
+  transition: opacity .2s;
+}
+.remote .expand svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.remote .readout {
+  bottom: 10px;
+  left: 10px;
+  gap: 10px;
+  max-width: calc(100% - 20px);
+  padding: 5px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  animation: hide-readout 3s both;
+}
+#domain { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pixels { white-space: nowrap; }
+@keyframes hide-readout { 0%,70% { opacity: 1; } 100% { opacity: 0; } }
+@media (hover:hover) {
+  .remote .stage:not(:hover,:focus-within) .expand { opacity: .65; }
+  .remote .stage:has(.expand:hover) .readout { animation: none; }
+}
+#viewer #screen {
   cursor: crosshair;
   touch-action: pinch-zoom;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
-#viewer #screen[tabindex="-1"] {
-  aspect-ratio: auto;
-  cursor: default;
-  touch-action: auto;
-  pointer-events: none;
-}
-#viewer #compose[hidden] { display: none; }
+#viewer #screen[tabindex="-1"] { cursor: default; touch-action: auto; pointer-events: none; }
 #viewer #screen:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
-
 #viewer #compose {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
-  align-items: center;
-  gap: 10px;
-  margin: 14px 0 0;
-}
-#viewer #text {
-  min-width: 0;
-  width: 100%;
-  height: 46px;
-  border: 1px solid var(--line-strong);
-  border-radius: 9px;
-  padding: 0 12px;
-  font: inherit;
-  font-size: 16px;
+  grid-template-columns: minmax(0,1fr) auto auto auto;
+  padding: 10px;
+  background: var(--panel-solid);
+  gap: 8px;
   color: var(--ink);
-  background: var(--control-surface);
+  margin: 0;
 }
+#viewer #compose button { padding: 0 14px; min-width: 44px; min-height: 44px; }
+#viewer #text { width: 100%; }
 #viewer #text::placeholder { color: var(--muted); }
-#viewer #compose button { min-height: 46px; min-width: 46px; }
-@media (max-width: 780px) {
-  #viewer #compose { grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
+@media (max-width: 610px) {
+  #viewer #compose { grid-template-columns: minmax(0,1fr) auto auto; gap: 6px; }
   #viewer #text { grid-column: 1 / -1; }
-  #viewer #compose button { padding: 0 12px; overflow-wrap: anywhere; }
 }
+@media (max-height: 500px) {
+  #viewer.expanded #compose { grid-template-columns: minmax(0,1fr) auto auto auto; padding: 4px; }
+  #viewer.expanded #text { grid-column: auto; }
+}
+
+.remote .stage.dropping { outline: 3px solid var(--green); outline-offset: -4px; }
+.remote .file-tools {
+  position: absolute; z-index: 3;
+  top: max(10px, env(safe-area-inset-top));
+  right: calc(max(10px, env(safe-area-inset-right)) + 50px);
+  max-width: calc(100% - 74px);
+  display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+  pointer-events: none;
+}
+.remote .file-tools > * {
+  background: #080e13e8; color: #fff; border: 1px solid #ffffff38;
+  border-radius: 10px; padding: 8px 12px; max-width: 100%;
+  font-size: 14px; overflow-wrap: anywhere; pointer-events: auto;
+}
+.remote .file-tools .attach { display: grid; place-items: center; padding: 0; width: 42px; height: 42px; }
+.remote .attach svg { width: 19px; height: 19px; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; fill: none; }
+.remote .incoming { display: flex; align-items: center; gap: 8px; }
+.remote .incoming span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remote .incoming button {
+  color: #9ff5d6; min-height: 34px; min-width: 34px; flex-shrink: 0;
+  border: 0; background: transparent; padding: 0 4px;
+}
+.remote .incoming button:last-child { color: white; font-size: 22px; }

@@ -1,3 +1,5 @@
+import { installFullscreen } from "./fullscreen.mjs";
+
 const width = 1100;
 const height = 750;
 const navigationKeys = new Set([
@@ -7,9 +9,9 @@ const navigationKeys = new Set([
 
 export function createViewer(root, send, tr) {
   root.innerHTML = `
-    <div class="viewer-frame">
-      <div id="domain" dir="ltr"></div>
-      <img id="screen" width="${width}" height="${height}" tabindex="0" draggable="false" alt="" />
+    <div class="picture">
+      <img id="screen" tabindex="0" draggable="false" alt="" />
+      <div class="readout"><span id="domain" dir="auto"></span><span id="pixels"></span></div>
     </div>
     <form id="compose" autocomplete="off">
       <input id="text" maxlength="4096" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" />
@@ -18,7 +20,17 @@ export function createViewer(root, send, tr) {
       <button type="button" class="button" data-key="Enter">Enter ↵</button>
     </form>`;
 
+  const fullscreen = installFullscreen(root, tr);
   const screen = root.querySelector("#screen");
+  const pixels = root.querySelector("#pixels");
+  screen.onload = () => {
+    if (!screen.naturalWidth) return;
+    root.style.setProperty("--aspect", screen.naturalWidth / screen.naturalHeight);
+    pixels.textContent = screen.naturalWidth + " × " + screen.naturalHeight;
+  };
+  root.querySelector(".picture").ondblclick = () => {
+    if (!enabled) fullscreen.toggle();
+  };
   const domainLabel = root.querySelector("#domain");
   const form = root.querySelector("#compose");
   const text = root.querySelector("#text");
@@ -30,6 +42,7 @@ export function createViewer(root, send, tr) {
   let composing = false;
 
   function refresh() {
+    fullscreen.refresh();
     screen.alt = tr("title");
     text.placeholder = tr("text");
     text.setAttribute("aria-label", text.placeholder);
@@ -127,6 +140,10 @@ export function createViewer(root, send, tr) {
   }
 
   function reset() {
+    fullscreen.exit();
+    pixels.textContent = "";
+    form.hidden = true;
+    root.style.removeProperty("--aspect");
     enabled = composing = false;
     gesture = null;
     flushScroll();
@@ -146,7 +163,7 @@ export function createViewer(root, send, tr) {
       form.hidden = watching;
       refresh();
     }
-    screen.src = "data:image/jpeg;base64," + data.image;
+    screen.src = (data.format === "png" ? "data:image/png;base64," : "data:image/jpeg;base64,") + data.image;
   }
 
   refresh();

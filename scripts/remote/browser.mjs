@@ -1,3 +1,4 @@
+import { frameBytes } from "../../public/remote/quality.mjs";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -38,7 +39,7 @@ export async function openRoom(browser, target, signal) {
   if (!targets.includes(target)) throw Error("target");
   signal?.throwIfAborted();
   const context = await browser.newContext({
-    viewport, deviceScaleFactor: 1, offline: target === "Test",
+    viewport, deviceScaleFactor: 2, offline: target === "Test",
     acceptDownloads: false, permissions: [], serviceWorkers: "block"
   });
   let closing;
@@ -79,12 +80,15 @@ export async function openRoom(browser, target, signal) {
       close,
       async frame() {
         // A page transition can invalidate a screenshot. Retry from the
-        // current document and keep a hard limit on the JPEG payload.
-        for (const quality of [74, 48, 27]) {
+        // current document and keep a hard limit on the image payload.
+        for (const quality of [null, 96, 85, 70]) {
           const before = currentDomain();
-          const image = await page.screenshot({ type: "jpeg", quality, timeout: 3000 }).catch(() => null);
-          if (before === currentDomain() && image?.length && image.length <= 360000) {
-            return { domain: before, image };
+          const format = quality ? "jpeg" : "png";
+          const image = await page.screenshot({
+            type: format, ...(quality ? { quality } : {}), scale: "device", timeout: 3000
+          }).catch(() => null);
+          if (before === currentDomain() && image?.length && image.length <= frameBytes) {
+            return { domain: before, image, format };
           }
         }
         throw Error("frame");

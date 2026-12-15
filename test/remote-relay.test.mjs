@@ -135,7 +135,7 @@ test("frames may skip sequence numbers but stale snapshots cannot replace a newe
   assert.deepEqual(await waiting, packet);
   await call("publish", { token, id, seq: 4, box: "delayed" });
   assert.deepEqual(await call("poll", { id, seq: 0 }), packet);
-  await assert.rejects(call("publish", { token, id, seq: 6, box: "x".repeat(800001) }), { message: "invalid" });
+  await assert.rejects(call("publish", { token, id, seq: 6, box: "x".repeat(2450001) }), { message: "invalid" });
   await assert.rejects(call("send", { id, seq: 1, box: "x".repeat(48001) }), { message: "invalid" });
 });
 

@@ -25,7 +25,7 @@ test("room bounds input, recovers from transient captures and closes once on abo
   const signal = new AbortController();
   const events = [];
   let closed = 0;
-  const capture = [new Error("transition"), Buffer.alloc(600000), Buffer.from("ready")];
+  const capture = [new Error("transition"), Buffer.alloc(1500000), Buffer.from("ready")];
   const page = Object.assign(new EventEmitter(), {
     setContent() {},
     url: () => "about:blank",
@@ -53,7 +53,7 @@ test("room bounds input, recovers from transient captures and closes once on abo
   };
   await assert.rejects(openRoom(browser, "anything"), /target/);
   const room = await openRoom(browser, "Test", signal.signal);
-  assert.deepEqual(await room.frame(), { domain: "Test", image: Buffer.from("ready") });
+  assert.deepEqual(await room.frame(), { domain: "Test", image: Buffer.from("ready"), format: "jpeg" });
   await room.input({ type: "key", key: "Meta+V" });
   await room.input({ type: "text", text: "a".repeat(4097) });
   await room.input({ type: "click", x: 1100, y: 42 });
@@ -79,7 +79,9 @@ test("offline demo accepts Chinese and contains no data from another room", {
   const room = await openRoom(browser, "Test");
   const frame = await room.frame();
   assert.equal(frame.domain, "Test");
-  assert.ok(frame.image.length > 0 && frame.image.length <= 360000);
+  assert.equal(frame.format, "png");
+  assert.equal(frame.image.readUInt32BE(16), 2200);
+  assert.equal(frame.image.readUInt32BE(20), 1500);
   await room.input({ type: "click", x: 550, y: 338 });
   await room.input({ type: "text", text: "测试成功" });
   await room.input({ type: "click", x: 890, y: 480 });

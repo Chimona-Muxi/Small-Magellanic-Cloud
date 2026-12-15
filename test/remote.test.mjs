@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomBytes, scryptSync } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readInvite } from "../public/remote/client.mjs";
@@ -57,11 +57,12 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
     page.on("pageerror", e => errors.push(e.message));
     if (mobile) await page.addInitScript(() => localStorage.setItem("smc-language", "en"));
     else await page.addInitScript(() => {
+      window.showSaveFilePicker = undefined;
       Object.defineProperty(navigator, "clipboard", { value: { writeText: async text => { window.inviteLink = text; } } });
       navigator.mediaDevices.getDisplayMedia = async () => {
         const canvas = document.createElement("canvas");
-        canvas.width = 640;
-        canvas.height = 360;
+        canvas.width = 2560;
+        canvas.height = 1440;
         const context = canvas.getContext("2d");
         const stream = canvas.captureStream(5);
         const [track] = stream.getVideoTracks();
@@ -71,7 +72,10 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
         const interval = setInterval(() => {
           if (!stream.active) return clearInterval(interval);
           context.fillStyle = "#123456";
-          context.fillRect(0, 0, 640, 360);
+          context.fillRect(0, 0, 2560, 1440);
+          context.fillStyle = "#ffffff";
+          context.font = "60px system-ui";
+          context.fillText("Small Magellanic Cloud", 120, 170);
         }, 80);
         return stream;
       };
@@ -112,8 +116,8 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await mobile.click("#joinRoom");
   assert.equal(await mobile.getAttribute("#invite", "aria-label"), "Paste invitation");
   await checkLayout(mobile, "join");
-  async function issue() {
-    await admin.click("#issue button");
+  async function issue(share = false) {
+    if (!share) await admin.click("#issue button");
     await admin.click('[data-action="copyKey"]');
     const url = await admin.evaluate(() => window.inviteLink);
     assert.ok(readInvite(url, origin).key.startsWith("G-"));
@@ -147,13 +151,23 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await mobile.waitForSelector("#screen[src]");
   await checkLayout(mobile, "phone");
   const page = host.contexts()[0].pages()[0];
+  await mobile.waitForFunction(() => document.querySelector("#screen").naturalWidth === 2200);
+  await mobile.evaluate(() => {
+    document.querySelector("#viewer").requestFullscreen = async () => { throw Error("unavailable"); };
+  });
+  await mobile.tap("#viewer .expand");
+  await mobile.waitForSelector("#viewer.expanded");
+  await checkLayout(mobile, "fullscreen");
   const box = await mobile.locator("#screen").boundingBox();
+  assert.ok(Math.abs(box.width / box.height - 1100 / 750) < .01);
   const tap = (x, y) => mobile.touchscreen.tap(box.x + x * box.width / 1100, box.y + y * box.height / 750);
   await tap(550, 338);
   await mobile.fill("#text", "手机中文");
   await mobile.tap("#compose button[type=submit]");
   await tap(890, 480);
   await page.locator("#result").filter({ hasText: "手机中文" }).waitFor({ timeout: 6000 });
+  await mobile.tap("#viewer .expand");
+  await mobile.waitForSelector("#viewer:not(.expanded)");
   await mobile.click("#leave");
   await admin.waitForSelector("#rooms .idle");
   await admin.click("#leaveHost");
@@ -183,7 +197,13 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await admin.waitForSelector("#preview video");
   assert.ok(await admin.isDisabled("#approval"));
   await checkLayout(admin, "preview");
-  const shared = await issue();
+  assert.ok(await admin.isHidden("#issue"));
+  await admin.click("#preview .expand");
+  await admin.waitForSelector("#preview.expanded");
+  assert.equal(await admin.getAttribute("#preview .expand", "aria-label"), "退出全屏");
+  await admin.keyboard.press("Escape");
+  await admin.waitForSelector("#preview:not(.expanded)");
+  const shared = await issue(true);
   await visit(shared);
   await admin.waitForSelector(".pending");
   assert.equal(await mobile.isVisible("#viewer"), false);
@@ -191,9 +211,49 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await mobile.waitForSelector("#screen[src]");
   assert.equal(await mobile.textContent("#domain"), "View only");
   assert.equal(await mobile.isVisible("#compose"), false);
+  await mobile.waitForFunction(() => document.querySelector("#screen").naturalWidth === 2560);
+  await mobile.locator("#viewer").evaluate(root => {
+    const data = new DataTransfer();
+    data.items.add(new File(["浏览器互传"], "图文.txt"));
+    root.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
+  });
+  await admin.waitForSelector("#preview .incoming:visible");
+  const [download] = await Promise.all([
+    admin.waitForEvent("download"), admin.click("#preview .incoming button:first-of-type")
+  ]);
+  assert.equal(download.suggestedFilename(), "图文.txt");
+  assert.equal(await readFile(await download.path(), "utf8"), "浏览器互传");
+  await admin.setInputFiles("#preview input[type=file]", {
+    name: "sample.txt", mimeType: "text/plain", buffer: Buffer.from("test")
+  });
+  await mobile.waitForSelector("#viewer .incoming:visible");
+  await mobile.evaluate(() => {
+    window.showSaveFilePicker = async ({ suggestedName }) => {
+      if (!window.saveTried) {
+        window.saveTried = true;
+        throw new DOMException("cancel", "AbortError");
+      }
+      return { createWritable: async () => ({
+        async write(blob) { window.savedText = await blob.text(); },
+        async close() { window.savedName = suggestedName; }
+      }) };
+    };
+  });
+  await mobile.click("#viewer .incoming button:first-of-type");
+  await mobile.waitForFunction(() => window.saveTried === true);
+  await mobile.click("#viewer .incoming button:first-of-type");
+  await mobile.waitForFunction(() => window.savedName === "sample.txt" && window.savedText === "test");
+  await mobile.waitForSelector("#viewer .incoming", { state: "hidden" });
+  await mobile.tap("#viewer .expand");
+  await mobile.waitForSelector("#viewer.expanded");
+  assert.equal(await mobile.getAttribute("#viewer .expand", "aria-label"), "Exit full screen");
+  await mobile.setViewportSize({width: 844, height: 390});
+  await mobile.waitForFunction(() => document.querySelector("#screen").clientHeight >= 389);
+  await checkLayout(mobile, "landscape");
   await admin.evaluate(() => window.testTrack.dispatchEvent(new Event("ended")));
   await mobile.getByText("Connection ended.").waitFor();
   assert.equal(await mobile.getAttribute("#screen", "src"), null);
   assert.equal(await admin.evaluate(() => window.testTrack.readyState), "ended");
+  assert.equal(await mobile.locator(".expanded").count(), 0);
   assert.deepEqual(errors, []);
 });

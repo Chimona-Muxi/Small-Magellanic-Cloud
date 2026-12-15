@@ -22,8 +22,8 @@ export async function connectMac(origin, code, browser, { state, log } = {}) {
       return {
         ...session,
         async frame() {
-          const { domain, image } = await session.frame();
-          return { domain, image: image.toString("base64") };
+          const { domain, image, format } = await session.frame();
+          return { domain, format, image: image.toString("base64") };
         }
       };
     }

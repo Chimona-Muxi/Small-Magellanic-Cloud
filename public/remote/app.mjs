@@ -3,17 +3,27 @@ import { digest, transport } from "./channel.mjs";
 import { connect, readInvite } from "./client.mjs";
 import { startHost } from "./host.mjs";
 import { chooseSurface } from "./capture.mjs";
+import { attachFiles } from "./files.mjs";
+import { installFullscreen } from "./fullscreen.mjs";
 import { createViewer } from "./viewer.mjs";
 
 const $ = id => document.getElementById(id);
 const tr = key => t("remote." + key);
 const api = transport(location.origin);
 const viewer = createViewer($("viewer"), event => client?.input(event), tr);
+const preview = installFullscreen($("preview"), tr);
+$("source").ondblclick = preview.toggle;
 const time = stamp => new Date(stamp).toLocaleTimeString(currentLanguage(), { hour: "2-digit", minute: "2-digit" });
 const targetName = target => target === "Test" ? tr("test") : target === "Share" ? tr("watch") : target;
 const sections = ["choices", "host", "setup", "launch", "entry", "manager", "guest"];
 let page, notice, client, invitation, surface, local, guest, cancelPopup;
 let rooms = [];
+let files;
+function updateFiles(root, transfer) {
+  if (files?.id === transfer?.id) return;
+  files?.close();
+  files = transfer ? attachFiles(root, api, transfer, tr) : null;
+}
 let generation = 0;
 let adding = false, choosing = false;
 
@@ -40,6 +50,7 @@ function clearFallback() {
 
 function reset(reason = "") {
   generation++;
+  updateFiles(null, null);
   cancelPopup?.();
   client?.close();
   client = null;
@@ -53,7 +64,10 @@ function reset(reason = "") {
   rooms = [];
   viewer.reset();
   $("viewer").hidden = true;
-  $("preview").replaceChildren();
+  preview.exit();
+  $("source").replaceChildren();
+  $("resolution").textContent = $("shareName").value = "";
+  $("shareMinutes").value = "30";
   $("rooms").replaceChildren();
   $("invited").textContent = $("session").textContent = "";
   for (const form of document.querySelectorAll(".remote form")) form.reset();
@@ -75,8 +89,7 @@ function connectionState(status) {
 }
 
 function renderGuest() {
-  $("session").textContent = [guest.name, guest.target && targetName(guest.target),
-    guest.until && time(guest.until)].filter(Boolean).join(" · ");
+  $("session").textContent = guest.name;
   $("progress").hidden = guest.status === "active";
   $("progress").textContent = tr(guest.status);
   $("warning").hidden = guest.target !== "ChatGPT";
@@ -84,7 +97,7 @@ function renderGuest() {
 
 function enter({ name, key }) {
   invitation = null;
-  for (const id of ["key", "room", "invite"]) $(id).value = "";
+  $("invite").value = "";
   view("guest");
   guest = { name, status: "starting" };
   renderGuest();
@@ -98,6 +111,10 @@ function enter({ name, key }) {
       }
       if (message.image) {
         viewer.frame(message);
+        if (target === "Share" && message.transfer) {
+          const { id, secret } = message.transfer;
+          updateFiles($("viewer"), { id, secret });
+        }
         $("viewer").hidden = false;
       }
     }
@@ -107,19 +124,19 @@ function enter({ name, key }) {
 function entry(invite) {
   view("entry");
   invitation = invite;
-  $("invited").textContent = invite?.name || tr("guest");
+  $("invited").textContent = invite?.name || "";
   $("invited").hidden = !invite;
-  $("manualJoin").hidden = $("invite").hidden = Boolean(invite);
+  $("invite").hidden = Boolean(invite);
   if (!invite) $("invite").focus();
 }
 
 function submitInvite(event) {
   event.preventDefault();
-  const value = event.target.id === "join" ? $("room").value + "\n" + $("key").value : $("invite").value;
+  const value = $("invite").value;
   try { enter(invitation || readInvite(value, location.origin)); }
   catch { show("badInvite"); }
 }
-$("inviteForm").onsubmit = $("join").onsubmit = submitInvite;
+$("inviteForm").onsubmit = submitInvite;
 $("joinRoom").onclick = () => entry();
 $("leave").onclick = $("leaveHost").onclick = () => reset();
 $("back").onclick = () => {
@@ -148,7 +165,7 @@ async function copyInvite(room, button) {
 }
 
 function command(message) {
-  show();
+  show(message.type === "issue" ? "starting" : "");
   if (local) {
     const active = local;
     active.command(message).catch(error => { if (active === local) reset(error.message); });
@@ -161,7 +178,8 @@ function roomCard(room) {
   const name = document.createElement("strong");
   name.textContent = room.name;
   const subtitle = document.createElement("p");
-  subtitle.textContent = [targetName(room.target), tr(room.status), t("transfer.expires") + " " + time(room.until)].join(" · ");
+  subtitle.textContent = [!surface && targetName(room.target), tr(room.status),
+    t("transfer.expires") + " " + time(room.until)].filter(Boolean).join(" · ");
   const hint = document.createElement("p");
   const row = document.createElement("div");
   row.className = "row";
@@ -173,20 +191,19 @@ function roomCard(room) {
     button.onclick = () => {
       if (type === "copyKey") return copyInvite(room, button);
       button.disabled = true;
-      if (surface && type === "revoke") return reset();
       command({ type, name: room.name, request: room.request });
     };
     row.append(button);
   }
   if (room.status === "pending") {
-    hint.textContent = tr("request");
+    subtitle.textContent = tr("request");
     add("approve", true);
     add("deny");
   } else {
-    hint.textContent = room.status === "idle" ? tr("share") + (room.approval ? " " + tr("approveHint") : "") : "";
+    if (room.status === "idle") hint.textContent = tr(room.approval ? "approveHint" : "share");
     add("copyKey", room.status === "idle");
   }
-  add("revoke");
+  if (!surface) add("revoke");
   card.append(name, subtitle);
   if (hint.textContent) card.append(hint);
   card.append(row);
@@ -194,12 +211,12 @@ function roomCard(room) {
 }
 
 function renderManager() {
-  $("device").textContent = surface ? tr("preview") + " · " + tr("watch") : tr("online");
+  $("device").textContent = surface ? tr(rooms[0]?.status === "active" ? "live" : "preview") : tr("online");
   $("leaveHost").textContent = tr(surface ? "finish" : "leavePanel");
   $("preview").hidden = !surface;
   $("picker").hidden = Boolean(surface);
   $("approval").disabled = Boolean(surface);
-  $("issue").hidden = rooms.length > 0 && !adding;
+  $("issue").hidden = Boolean(surface) || (rooms.length > 0 && !adding);
   $("additional").hidden = !rooms.length || Boolean(surface);
   $("another").hidden = rooms.length >= 8;
   $("stop").hidden = rooms.length < 2;
@@ -212,6 +229,13 @@ function renderManager() {
 function updateManager(message) {
   if (surface && rooms.length && !message.rooms.length) return reset("expired");
   if (page !== "manager") view("manager");
+  if (surface && message.error) {
+    reset();
+    openHost();
+    return show(message.error);
+  }
+  if (notice === "starting") show();
+  if (surface && message.rooms[0]?.status === "pending") preview.exit();
   if (message.error || message.created || message.rooms.length > rooms.length) {
     $("issue").querySelector("button").disabled = false;
     if (!message.error) {
@@ -219,6 +243,7 @@ function updateManager(message) {
       $("label").value = "";
     }
   }
+  if (surface) updateFiles($("preview"), message.transfer);
   rooms = message.rooms;
   if (message.error) show(message.error);
   else if (notice === "invalid") show();
@@ -238,7 +263,7 @@ $("issue").onsubmit = event => {
   event.preventDefault();
   $("issue").querySelector("button").disabled = true;
   command({
-    type: "issue", target: surface ? "Share" : $("target").value,
+    type: "issue", target: $("target").value,
     name: $("label").value.trim() || "Room-" + crypto.randomUUID().slice(0, 6),
     minutes: Number($("minutes").value), approval: $("approval").checked
   });
@@ -258,17 +283,28 @@ $("pick").onclick = async () => {
     const source = await chooseSurface(() => { if (attempt === generation) reset("ended"); });
     if (attempt !== generation) return source.close();
     surface = source;
-    $("preview").replaceChildren(source.preview);
+    const video = source.preview;
+    function dimensions() {
+      if (!video.videoHeight) return;
+      $("preview").style.setProperty("--aspect", video.videoWidth / video.videoHeight);
+      $("resolution").textContent = video.videoWidth + " × " + video.videoHeight;
+    }
+    video.onresize = dimensions;
+    $("source").replaceChildren(video);
+    dimensions();
     view("manager");
     renderManager();
-    $("issue").querySelector("button").disabled = true;
+    show("starting");
     const host = await startHost({
       api, targets: ["Share"], open: async () => ({ frame: source.frame }),
       update: updateManager, state: status => { if (attempt === generation) connectionState(status); }
     });
     if (generation !== attempt) return host.shutdown();
     local = host;
-    $("issue").querySelector("button").disabled = false;
+    command({
+      type: "issue", target: "Share", approval: true, minutes: Number($("shareMinutes").value),
+      name: $("shareName").value.trim() || "Room-" + crypto.randomUUID().slice(0, 6)
+    });
   } catch (error) {
     if (attempt !== generation) return;
     choosing = false;
@@ -372,9 +408,10 @@ function setupMac(port, challenge) {
 window.addEventListener("smc:languagechange", () => {
   show(notice);
   viewer.refresh();
+  preview.refresh();
   if (guest) renderGuest();
   if (page === "manager") renderManager();
-  if (page === "entry" && !invitation) $("invited").textContent = tr("guest");
+
 });
 
 function openLink() {
