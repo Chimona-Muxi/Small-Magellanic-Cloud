@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title data-i18n="remote.title">远程浏览器 · Small Magellanic Cloud</title>
+  <link rel="icon" href="/favicon.png" type="image/png" />
+  <link rel="stylesheet" href="/styles.css?v=20261215" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="robots" content="noindex,nofollow" />
+  <link rel="stylesheet" href="/remote/remote.css?v=20261215" />
+</head>
+<body>
+  <div class="site-shell">
+    <header class="site-header">
+      <a class="brand" href="/">
+        <span class="brand-text"><strong>Small Magellanic Cloud</strong></span>
+      </a>
+      <nav class="site-nav trail" aria-label="当前位置" data-i18n-aria-label="nav.breadcrumb">
+        <a href="/" data-i18n="nav.home">主页</a>
+        <div class="settings-menu" data-settings-menu-root>
+          <button class="settings-trigger" type="button" data-settings-toggle data-i18n="settings.label" data-i18n-aria-label="settings.label" aria-expanded="false" aria-label="设置">设置</button>
+          <div class="settings-popover" data-settings-menu>
+            <div class="settings-field">
+              <span data-i18n="settings.language">语言：</span>
+              <select data-language-select aria-label="选择语言"></select>
+            </div>
+            <div class="settings-field">
+              <span data-i18n="settings.appearance">外观：</span>
+              <select data-theme-select aria-label="选择外观"></select>
+            </div>
+          </div>
+        </div>
+      </nav>
+    </header>
+
+    <main class="content-band compact remote">
+      <div class="page-title">
+        <h1 data-i18n="remote.title">远程浏览器</h1>
+        <p data-i18n="remote.copy">使用房间名和密钥，接入独立的浏览器会话。</p>
+      </div>
+      <section class="panel" id="entry">
+        <form id="join" autocomplete="off">
+          <label><span data-i18n="remote.name">房间名</span>
+            <input id="name" required maxlength="40" autocapitalize="off" spellcheck="false" />
+          </label>
+          <label><span data-i18n="remote.key">子密钥或母密钥</span>
+            <input id="key" type="password" required maxlength="64" autocomplete="off" />
+          </label>
+          <button class="button primary" data-i18n="remote.join">连接</button>
+        </form>
+        <p data-i18n="remote.trust"></p>
+        <details>
+          <summary data-i18n="remote.setup">配对我的 Mac</summary>
+          <p data-i18n="remote.help"></p>
+          <code>npm run remote:host</code>
+          <div class="row">
+            <a class="button" href="/private/" target="_blank" rel="noopener" data-i18n="module.private.title">私人空间</a>
+            <button class="button" id="pair" data-i18n="remote.pair"></button>
+          </div>
+          <input id="code" readonly hidden data-i18n-aria-label="remote.pair" />
+        </details>
+      </section>
+      <section class="panel" id="manager" hidden>
+        <div class="row"><h2 id="adminName"></h2><button class="button" id="stop" data-i18n="remote.stop"></button></div>
+        <form id="issue" autocomplete="off">
+          <label><span data-i18n="remote.name"></span><input required id="room" maxlength="40" /></label>
+          <label><span data-i18n="remote.target"></span>
+            <select id="target"><option value="Test" data-i18n="remote.test"></option><option>ChatGPT</option></select>
+          </label>
+          <label><span data-i18n="remote.duration"></span>
+            <select id="minutes"><option>15</option><option selected>30</option><option>60</option><option>120</option></select>
+          </label>
+          <button class="button primary" data-i18n="remote.issue"></button>
+          <label class="check"><input id="approval" type="checkbox" checked /><span data-i18n="remote.review"></span></label>
+        </form>
+        <p id="notice" hidden data-i18n="remote.notice"></p>
+        <div id="share" hidden>
+          <label><strong id="issued"></strong><input id="child" readonly data-i18n-aria-label="remote.key" /></label>
+          <button class="button" id="copy" data-i18n="remote.copyKey"></button>
+        </div>
+        <p data-i18n="remote.limit"></p>
+        <ul id="rooms"></ul>
+      </section>
+      <section id="guest" hidden>
+        <div class="row"><strong id="session"></strong><span id="domain"></span><span id="expires"></span></div>
+        <p id="check" hidden data-i18n="remote.notice"></p>
+        <img id="screen" tabindex="0" width="1100" height="750" hidden draggable="false" data-i18n-aria-label="remote.title" alt="" />
+        <form id="compose" hidden autocomplete="off">
+          <input id="text" maxlength="4096" autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-placeholder="remote.text" data-i18n-aria-label="remote.text" />
+          <button class="button primary" data-i18n="remote.insert"></button>
+          <button class="button" type="button" data-key="Backspace">⌫</button>
+          <button class="button" type="button" data-key="Enter">Enter ↵</button>
+        </form>
+      </section>
+      <div class="row">
+        <p id="status" role="status"></p>
+        <button id="leave" class="button" hidden data-i18n="remote.leave"></button>
+      </div>
+    </main>
+  </div>
+  <script type="module" src="/site.mjs?v=20261215"></script>
+  <script type="module" src="/remote/app.mjs"></script>
+</body>
+</html>

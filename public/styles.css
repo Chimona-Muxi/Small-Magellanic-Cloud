@@ -868,9 +868,9 @@ html[data-theme="light"] .nav-toggle {
 }
 
 @media (min-width: 981px) {
-  .home-modules {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
+  .home-modules { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .home-modules > * { grid-column: span 2; }
+  .home-modules > :nth-last-child(-n+2) { grid-column: span 3; }
 }
 
 .module-card,

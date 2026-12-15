@@ -1,0 +1,48 @@
+.remote { margin: auto; max-width: 1180px; }
+.remote [hidden] { display: none !important; }
+.remote .page-title h1 { font-size: clamp(36px, 5vw, 62px); line-height: 1.14; }
+.remote .panel {
+  background: var(--panel);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  padding: clamp(18px, 3vw, 32px);
+  box-shadow: var(--shadow);
+}
+.remote :is(form,.row,li,#share) { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.remote :is(form,#share) { align-items: flex-end; }
+.remote :is(.row,li) { justify-content: space-between; }
+.remote :is(h2,p,li,strong) { overflow-wrap: anywhere; margin: 0; }
+.remote :is(p,details,ul,.row,form,#share,#code) { margin-top: 18px; }
+.remote :is(.row,form):first-child { margin-top: 0; }
+.remote :is(label,p,li) { line-height: 1.65; color: var(--muted); }
+.remote :is(label,strong,input,select) { color: var(--ink); }
+.remote label, #text { flex: 1 1 160px; }
+.remote #join label:nth-child(2) { flex: 2 1 240px; }
+.remote label { display: grid; gap: 8px; min-width: 0; }
+.remote :is(input,select,button) { font: inherit; }
+.remote :is(button,summary) { cursor: pointer; }
+.remote :is(input:not([type=checkbox]),select) {
+  height: 46px;
+  min-width: 0;
+  width: 100%;
+  padding: 0 12px;
+  background: var(--control-surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+}
+.remote :focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+.remote details { border-top: 1px solid var(--line); padding-top: 18px; }
+.remote code { display: block; margin-top: 10px; color: var(--green); }
+.remote .check { display: flex; flex-basis: 100%; align-items: center; cursor: pointer; }
+.remote .check input { width: 18px; height: 18px; accent-color: var(--green); }
+.remote ul { padding: 0; list-style: none; }
+.remote li { padding: 16px 0; border-top: 1px solid var(--line); }
+.remote li strong { flex: 1; }
+.remote #status { margin: 0; }
+.remote #screen { display: block; width: 100%; height: auto; border-radius: 8px; cursor: crosshair; margin-top: 12px; }
+.remote:has(#screen:not([hidden])) { max-width: 1300px; padding-top: 100px; }
+.remote:has(#screen:not([hidden])) .page-title { display: none; }
+@media (max-width: 640px) {
+  .remote #join > *, .remote #issue > *, .remote #text, .remote #share > * { flex-basis: 100%; }
+  .remote #compose button { flex-grow: 1; padding: 0 10px; }
+}

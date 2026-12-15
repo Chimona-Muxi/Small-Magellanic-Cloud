@@ -12,6 +12,13 @@
     "install:study": "node scripts/install-study-deps.mjs",
     "install:study:plot": "node scripts/install-study-deps.mjs --plot",
     "postinstall": "node scripts/install-study-deps.mjs",
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "remote:host": "node scripts/remote/host.mjs"
+  },
+  "dependencies": {
+    "ws": "8.23.2"
+  },
+  "devDependencies": {
+    "playwright": "1.61.1"
   }
 }
