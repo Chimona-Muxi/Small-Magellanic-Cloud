@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title data-i18n="transfer.title">文件中转站 · Small Magellanic Cloud</title>
+  <link rel="icon" href="/favicon.png" type="image/png" />
+  <link rel="stylesheet" href="/styles.css?v=20261215" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="robots" content="noindex,nofollow" />
+  <link rel="stylesheet" href="/transfer/transfer.css?v=20261215" />
+</head>
+<body>
+  <div class="site-shell">
+    <header class="site-header">
+      <a class="brand" href="/">
+        <span class="brand-text"><strong>Small Magellanic Cloud</strong></span>
+      </a>
+      <nav class="site-nav trail" aria-label="当前位置" data-i18n-aria-label="nav.breadcrumb">
+        <a href="/" data-i18n="nav.home">主页</a>
+        <div class="settings-menu" data-settings-menu-root>
+          <button class="settings-trigger" type="button" data-settings-toggle data-i18n="settings.label" data-i18n-aria-label="settings.label" aria-expanded="false" aria-label="设置">设置</button>
+          <div class="settings-popover" data-settings-menu>
+            <div class="settings-field">
+              <span data-i18n="settings.language">语言：</span>
+              <select data-language-select aria-label="选择语言"></select>
+            </div>
+            <div class="settings-field">
+              <span data-i18n="settings.appearance">外观：</span>
+              <select data-theme-select aria-label="选择外观"></select>
+            </div>
+          </div>
+        </div>
+      </nav>
+    </header>
+
+    <main class="content-band compact transfer">
+      <div class="page-title">
+        <h1 id="heading" data-i18n="transfer.title">文件中转站</h1>
+        <p id="intro" data-i18n="transfer.copy">每条链接对应一个独立空间，可分享一组文件。</p>
+      </div>
+      <section class="space" aria-labelledby="heading" hidden>
+        <div id="share" hidden>
+          <input id="link" readonly data-i18n-aria-label="transfer.link" />
+          <button id="copy" class="button primary" data-i18n="transfer.clipboard">复制链接</button>
+        </div>
+        <ul id="files"></ul>
+        <p id="stored"></p>
+        <details id="editor" open>
+          <summary id="add" data-i18n="transfer.add">添加文件</summary>
+          <div id="composer" hidden>
+            <input id="picker" type="file" multiple hidden />
+            <button id="drop" type="button">
+              <svg width="44" height="44" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M24 30V6m-9 9 9-9 9 9M7 26v10a5 5 0 0 0 5 5h24a5 5 0 0 0 5-5V26"/>
+              </svg>
+              <span><strong data-i18n="transfer.choose">选择文件</strong> <span class="drag-hint" data-i18n="transfer.drop">或将文件拖到这里</span></span>
+              <small id="limits"></small>
+            </button>
+          </div>
+          <ul id="selection"></ul>
+          <div class="actions">
+            <span id="summary"></span>
+            <button id="upload" class="button primary" data-i18n="transfer.upload" hidden>上传并生成链接</button>
+            <button id="cancel" class="button" data-i18n="transfer.cancel" hidden>取消上传</button>
+          </div>
+          <progress max="100" id="progress" data-i18n-aria-label="transfer.sending" hidden></progress>
+          <details id="import">
+            <summary data-i18n="transfer.import">从其他空间复制文件</summary>
+            <form id="source-form">
+              <input id="source" type="url" required autocomplete="off" data-i18n-placeholder="transfer.source" data-i18n-aria-label="transfer.source" />
+              <button class="button" data-i18n="transfer.view">查看文件</button>
+            </form>
+            <ul id="source-files"></ul>
+          </details>
+        </details>
+      </section>
+      <p role="status" aria-live="polite" id="message" data-i18n="transfer.loading">正在打开文件空间…</p>
+      <div id="details" hidden>
+        <p><span data-i18n="transfer.expires">到期时间</span> <time id="expiry"></time></p>
+        <p data-i18n="transfer.weekly">每周一 04:00（北京时间）统一清空</p>
+        <p id="notice" data-i18n="transfer.notice">拿到链接的人都能下载，请勿上传敏感文件。</p>
+        <p id="warning" data-i18n="transfer.ephemeral" hidden></p>
+      </div>
+      <div class="actions" id="more">
+        <a id="another" class="button" href="/transfer/" data-i18n="transfer.another" hidden>新建文件空间</a>
+        <button id="retry" class="button" data-i18n="transfer.retry" hidden>重试</button>
+        <button id="revoke" data-i18n="transfer.delete" hidden>删除文件并撤销链接</button>
+      </div>
+    </main>
+  </div>
+  <script type="module" src="/site.mjs?v=20261215"></script>
+  <script type="module" src="/transfer/transfer.mjs?v=20261215"></script>
+</body>
+</html>

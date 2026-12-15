@@ -10,3 +10,5 @@ tools/padic/p_adic_pro/padic_converter
 tools/padic/p_adic_pro/padic_converter.exe
 tools/padic/p_adic_pro/Src/*.o
 tools/study/python-packages/
+
+.transfers/

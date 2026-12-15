@@ -1,4 +1,4 @@
-import "./preferences.mjs?v=20261214";
+import "./preferences.mjs?v=20261215";
 
 const revealItems = [...document.querySelectorAll("[data-reveal]")];
 

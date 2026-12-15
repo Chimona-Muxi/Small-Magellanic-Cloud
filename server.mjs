@@ -1,3 +1,4 @@
+import { createTransfers } from "./transfers.mjs";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import {
@@ -2830,10 +2831,18 @@ function redirect(res, location) {
   res.end();
 }
 
+const transfers = createTransfers({
+  directory: process.env.SMC_TRANSFER_DIR || join(__dirname, ".transfers"),
+  ephemeral: Boolean(process.env.RENDER && !process.env.SMC_TRANSFER_DIR),
+  sameOrigin,
+  clientIp
+});
+
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url || "/", `http://${req.headers.host || `${host}:${port}`}`);
 
+    if (await transfers.handle(req, res, url)) return;
     if (await handlePrivateApi(req, res, url)) return;
     if (await handlePadicApi(req, res, url)) return;
     if (await handleStudyApi(req, res, url)) return;

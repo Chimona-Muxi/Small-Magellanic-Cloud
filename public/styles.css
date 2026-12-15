@@ -867,6 +867,12 @@ html[data-theme="light"] .nav-toggle {
   gap: 16px;
 }
 
+@media (min-width: 981px) {
+  .home-modules {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
 .module-card,
 .game-card,
 .principle {
