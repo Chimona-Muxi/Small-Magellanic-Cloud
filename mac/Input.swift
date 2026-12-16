@@ -66,13 +66,27 @@ private func ordinaryWindow(_ node: AXUIElement) -> Bool {
         (attribute(node, "AXSheets") as? [Any] ?? []).isEmpty
 }
 
+// Dock can report a display-sized tracking surface even over ordinary
+// windows. Keep real Dock panels and all other overlays in the hit test.
+private func isDockOverlay(_ pid: pid_t, _ frame: CGRect) -> Bool {
+    guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.dock" else { return false }
+    return NSScreen.screens.contains { screen in
+        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
+        return CGDisplayBounds(number.uint32Value) == frame
+    }
+}
+
 // The first click may establish focus. Verify the actual window under the
 // pointer independently of the keyboard focus and reject overlapping windows.
-func topWindow(at point: CGPoint, in list: [[String: Any]]) -> CGWindowID? {
+func topWindow(at point: CGPoint, in list: [[String: Any]],
+               dockOverlay: (pid_t, CGRect) -> Bool = isDockOverlay) -> CGWindowID? {
     for item in list {
         guard (item[kCGWindowAlpha as String] as? Double ?? 1) > 0,
               let bounds = item[kCGWindowBounds as String] as? NSDictionary,
-              CGRect(dictionaryRepresentation: bounds)?.contains(point) == true else { continue }
+              let frame = CGRect(dictionaryRepresentation: bounds), frame.contains(point) else { continue }
+        if item[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.dockWindow)),
+           let owner = item[kCGWindowOwnerPID as String] as? Int32,
+           dockOverlay(owner, frame) { continue }
         return item[kCGWindowNumber as String] as? UInt32
     }
     return nil
@@ -91,6 +105,21 @@ func sharedBounds(in list: [[String: Any]], id: CGWindowID, pid: pid_t) -> CGRec
 
 private func visibleWindows() -> [[String: Any]]? {
     CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]]
+}
+
+// The selected window belongs to another process. AppKit cannot look up
+// its frame here, so encode the offset from its top left using the primary
+// screen's flipped axis. Setting CGEvent.location later erases that offset.
+func windowMouse(_ kind: NSEvent.EventType, id: CGWindowID, rect: CGRect, point: CGPoint) -> CGEvent? {
+    guard let screen = NSScreen.screens.first, rect.contains(point) else { return nil }
+    let local = CGPoint(x: point.x - rect.minX, y: screen.frame.maxY - (point.y - rect.minY))
+    guard let event = NSEvent.mouseEvent(with: kind, location: local, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: Int(id), context: nil,
+        eventNumber: 0, clickCount: kind == .mouseMoved ? 0 : 1,
+        pressure: kind == .leftMouseDown ? 1 : 0), let mouse = event.cgEvent?.copy() else { return nil }
+    mouse.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(id))
+    mouse.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(id))
+    return mouse
 }
 
 struct WindowInput {
@@ -184,15 +213,10 @@ struct WindowInput {
             return .delivered
         }
         guard type == "move" || type == "click" else { return .unsupported }
-        let kinds: [CGEventType] = type == "move" ? [.mouseMoved] : [.leftMouseDown, .leftMouseUp]
-        for kind in kinds {
-            guard let mouse = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point, mouseButton: .left) else { return .unsupported }
-            mouse.flags = []
-            mouse.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(id))
-            mouse.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(id))
-            mouse.setIntegerValueField(.mouseEventClickState, value: type == "click" ? 1 : 0)
-            mouse.postToPid(pid)
-        }
+        let kinds: [NSEvent.EventType] = type == "move" ? [.mouseMoved] : [.leftMouseDown, .leftMouseUp]
+        let events = kinds.compactMap { windowMouse($0, id: id, rect: rect, point: point) }
+        guard events.count == kinds.count else { return .unsupported }
+        for mouse in events { mouse.postToPid(pid) }
         return .delivered
     }
 }

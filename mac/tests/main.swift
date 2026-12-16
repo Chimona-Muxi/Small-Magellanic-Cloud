@@ -1,6 +1,13 @@
 import AppKit
 import WebKit
 let app = NSApplication.shared
+if CommandLine.arguments.count == 7 {
+    let args = CommandLine.arguments
+    let rect = CGRect(x: Double(args[2])!, y: Double(args[3])!, width: Double(args[4])!, height: Double(args[5])!)
+    let e = windowMouse(NSEvent.EventType(rawValue: UInt(args[6])!)!, id: UInt32(args[1])!, rect: rect, point: CGPoint(x: rect.minX+20,y: rect.minY+80))!
+    FileHandle.standardOutput.write(e.data! as Data)
+    exit(0)
+}
 let config = WKWebViewConfiguration()
 config.preferences.inactiveSchedulingPolicy = .none
 let web = WKWebView(frame: .zero, configuration: config)
@@ -51,10 +58,51 @@ precondition(sharedBounds(in: [], id: 2, pid: 42) == nil)
 precondition(topWindow(at: CGPoint(x: 60, y: 45), in: stack) == 1)
 precondition(topWindow(at: CGPoint(x: 10, y: 45), in: stack) == 2)
 precondition(topWindow(at: CGPoint(x: 160, y: 45), in: stack) == nil)
+let samplePoint = CGPoint(x: 60, y: 45)
+var overlay = item(3, 0)
+overlay[kCGWindowLayer as String] = Int(CGWindowLevelForKey(.dockWindow))
+overlay[kCGWindowOwnerPID as String] = Int32(99)
+let display = CGRect(x: 0, y: 0, width: 1800, height: 1169)
+let isTracking: (pid_t, CGRect) -> Bool = { $0 == 99 && $1 == display }
+func firstHit(_ windows: [[String: Any]]) -> CGWindowID? {
+    topWindow(at: samplePoint, in: windows, dockOverlay: isTracking)
+}
+precondition(firstHit([overlay] + stack) == 3) // small Dock panel
+overlay[kCGWindowBounds as String] = display.dictionaryRepresentation
+precondition(firstHit([overlay] + stack) == 1) // sibling still blocks
+precondition(firstHit([overlay, stack[1]]) == 2)
+overlay[kCGWindowOwnerPID as String] = Int32(98)
+precondition(firstHit([overlay] + stack) == 3) // other full-screen overlay
 print("18 preview layouts, pointer and overlapping windows passed")
 let rect = CGRect(x: -1800, y: 200, width: 1800, height: 1200)
 precondition(position(550, 375, in: rect) == CGPoint(x: -900, y: 800))
 precondition(position(.nan, 0, in: rect) == nil && position(1100, 20, in: rect) == nil)
+let sibling = NSWindow(contentRect: panel.frame, styleMask: [.titled], backing: .buffered, defer: false)
+sibling.setContentSize(NSSize(width: 530, height: 370))
+sibling.setFrameOrigin(CGPoint(x: 217, y: 57))
+for selected in [panel, sibling] {
+    selected.orderBack(nil)
+    let number = selected.windowNumber
+    let frame = selected.frame
+    let rect = CGRect(x: frame.minX, y: NSScreen.screens[0].frame.maxY - frame.maxY,
+                      width: frame.width, height: frame.height)
+    let point = CGPoint(x: rect.minX + 20, y: rect.minY + 80)
+    for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp, .mouseMoved] {
+        let child = Process()
+        child.executableURL = Bundle.main.executableURL!
+        child.arguments = [String(number)] + [rect.minX,rect.minY,rect.width,rect.height].map { String(Double($0)) } + [String(kind.rawValue)]
+        let pipe = Pipe()
+        child.standardOutput = pipe
+        try child.run()
+        let transferred = CGEvent(withDataAllocator: nil, data: pipe.fileHandleForReading.readDataToEndOfFile() as CFData)!
+        child.waitUntilExit()
+        let received = NSEvent(cgEvent: transferred)!
+        print("cross", received.windowNumber, received.locationInWindow, transferred.location, rect)
+        precondition(received.windowNumber == number && received.type == kind)
+        precondition(received.locationInWindow == CGPoint(x: point.x - rect.minX, y: rect.maxY - point.y))
+    }
+    if selected === sibling { selected.orderOut(nil) }
+}
 let script = try String(contentsOfFile: "mac/build/SMC Share.app/Contents/Resources/Host.js", encoding: .utf8)
     .replacingOccurrences(of: "const iceServers = [{ urls: \"stun:stun.cloudflare.com:3478\" }];", with: "const iceServers = [];")
     .replacingOccurrences(of: "globalThis.macRoom = {", with: "globalThis.loop = {broadcast, describe, canvas}; globalThis.macRoom = {")

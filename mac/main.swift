@@ -243,8 +243,10 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
                 menu.button?.title = result == .delivered ? "■ 停止共享" : "操作暂停 · ■ 停止共享"
                 menu.button?.toolTip = lastAction
             }
-            if !moving || now >= feedbackUntil {
-                status.stringValue = result == .delivered && moving ? "共享中 · 允许操作" : result.rawValue
+            if !moving {
+                status.stringValue = lastAction
+            } else if now >= feedbackUntil {
+                status.stringValue = result == .delivered ? (lastClick ?? "共享中 · 允许操作") : result.rawValue
             }
         case "video":
             guard let info = body["info"] as? String else { return }
