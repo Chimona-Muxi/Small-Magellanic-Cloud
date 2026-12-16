@@ -57,6 +57,23 @@ private func belongsToWindow(_ node: AXUIElement, _ window: AXUIElement) -> Bool
     return false
 }
 
+private func ordinaryWindow(_ node: AXUIElement) -> Bool {
+    attribute(node, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole &&
+        (attribute(node, "AXSheets") as? [Any] ?? []).isEmpty
+}
+
+// The first click may establish focus. Verify the actual window under the
+// pointer independently of the keyboard focus and reject overlapping windows.
+func topWindow(at point: CGPoint, in list: [[String: Any]]) -> CGWindowID? {
+    for item in list {
+        guard (item[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+              let bounds = item[kCGWindowBounds as String] as? NSDictionary,
+              CGRect(dictionaryRepresentation: bounds)?.contains(point) == true else { continue }
+        return item[kCGWindowNumber as String] as? UInt32
+    }
+    return nil
+}
+
 struct WindowInput {
     let id: CGWindowID
     let pid: pid_t
@@ -100,9 +117,6 @@ struct WindowInput {
         guard abs(rect.width - size.width) < 2, abs(rect.height - size.height) < 2 else { return .resized }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.12)
-        guard let focused = element(app, kAXFocusedWindowAttribute), matches(focused, rect: rect) else { return .focus }
-        guard attribute(focused, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
-              (attribute(focused, "AXSheets") as? [Any] ?? []).isEmpty else { return .dialog }
         // Two windows can have identical bounds. Keep the ID check independent
         // of accessibility geometry. Ignore non-interactive transparent overlays.
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]],
@@ -111,6 +125,8 @@ struct WindowInput {
               front[kCGWindowNumber as String] as? UInt32 == id else { return .window }
 
         if type == "text" || type == "key" {
+            guard let focused = element(app, kAXFocusedWindowAttribute), matches(focused, rect: rect) else { return .focus }
+            guard ordinaryWindow(focused) else { return .dialog }
             guard let field = element(app, kAXFocusedUIElementAttribute),
                   belongsToWindow(field, focused),
                   let role = attribute(field, kAXRoleAttribute) as? String,
@@ -130,12 +146,19 @@ struct WindowInput {
         }
         guard let x = event["x"] as? Double, let y = event["y"] as? Double,
               let point = position(x, y, in: rect), point.y > rect.minY + 32 else { return .edge }
+        guard topWindow(at: point, in: list) == id else { return .covered }
         var target: AXUIElement?
+        var owner: pid_t = 0
         guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &target) == .success,
-              let hit = target, belongsToWindow(hit, focused),
+              let hit = target, AXUIElementGetPid(hit, &owner) == .success, owner == pid,
               attribute(hit, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else { return .covered }
+        let window = (attribute(hit, kAXRoleAttribute) as? String == kAXWindowRole)
+            ? hit : (element(hit, kAXWindowAttribute) ?? element(hit, kAXTopLevelUIElementAttribute))
+        guard let window, ordinaryWindow(window), belongsToWindow(hit, window) else { return .dialog }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-              selectedBounds() == rect else { return .background }
+              selectedBounds() == rect,
+              let current = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]],
+              topWindow(at: point, in: current) == id else { return .covered }
         if type == "click", let role = attribute(hit, kAXRoleAttribute) as? String,
            [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole].contains(role) {
             // Do not retry a timed-out action as a second click.

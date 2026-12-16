@@ -32,7 +32,20 @@ for titles in [["复制邀请", "停止共享"], ["仅观看", "允许操作", "
         }
     }
 }
-print("18 preview layouts passed")
+preview.setPointer(CGPoint(x: 275, y: 187.5))
+let frame = preview.imageRect
+precondition(preview.pointerLocation == CGPoint(x: frame.minX + frame.width / 4, y: frame.maxY - frame.height / 4))
+preview.setPointer(nil)
+precondition(preview.pointerLocation == nil)
+func item(_ id: Int, _ x: Double) -> [String: Any] {
+    [kCGWindowNumber as String: NSNumber(value: id),
+     kCGWindowBounds as String: CGRect(x: x, y: 0, width: 100, height: 100).dictionaryRepresentation]
+}
+let stack = [item(1, 50), item(2, 0)]
+precondition(topWindow(at: CGPoint(x: 60, y: 45), in: stack) == 1)
+precondition(topWindow(at: CGPoint(x: 10, y: 45), in: stack) == 2)
+precondition(topWindow(at: CGPoint(x: 160, y: 45), in: stack) == nil)
+print("18 preview layouts, pointer and overlapping windows passed")
 let rect = CGRect(x: -1800, y: 200, width: 1800, height: 1200)
 precondition(position(550, 375, in: rect) == CGPoint(x: -900, y: 800))
 precondition(position(.nan, 0, in: rect) == nil && position(1100, 20, in: rect) == nil)

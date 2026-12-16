@@ -203,7 +203,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
             let mode = body["status"] as? String
             if pending != request || mode != "pending" { permissionTimer?.invalidate() }
             pending = mode == "pending" ? request : ""
-            if approved != request { approved = "" }
+            if approved != request { approved = ""; preview.setPointer(nil) }
             if mode == "idle" {
                 menu.button?.title = "■ 停止共享"
                 menu.button?.toolTip = nil
@@ -224,10 +224,16 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
             let now = ProcessInfo.processInfo.systemUptime
             let moving = event["type"] as? String == "move"
             if moving {
-                guard now - lastMove >= 0.06 else { return }
+                guard now - lastMove >= 0.024 else { return }
                 lastMove = now
             }
+            let click = event["type"] as? String == "click"
+            let point = (event["x"] as? Double).flatMap { x in
+                (event["y"] as? Double).map { CGPoint(x: x, y: $0) }
+            }
+            if let point { preview.setPointer(point) }
             let result = destination?.apply(event) ?? .window
+            if click, let point { preview.setPointer(point, click: result == .delivered) }
             if !moving {
                 feedbackUntil = now + 5
                 lastAction = (event["type"] as? String == "click" ? "点击" : "输入") + " · " + result.rawValue
@@ -247,6 +253,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
                 status.stringValue = approved.isEmpty ? "网络已恢复" : "网络已恢复 · 请保持共享窗口在前台"
             }
         case "reconnecting":
+            preview.setPointer(nil)
             reconnecting = true
             status.stringValue = "正在重连 · 操作已暂停"
         case "restart", "offline": finish("网络中断")
@@ -310,6 +317,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         web.isHidden = false
         web.evaluateJavaScript("void globalThis.macRoom?.stop()", in: nil, in: world, completionHandler: nil)
         window.title = "Small Magellanic Cloud · 窗口共享"
+        preview.setPointer(nil)
         preview.image = nil
         preview.isHidden = true
         menu.button?.title = "SMC"

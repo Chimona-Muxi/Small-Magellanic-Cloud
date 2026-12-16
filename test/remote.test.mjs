@@ -322,10 +322,27 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await admin.waitForFunction(() => macEvents.some(e => e.state === "video" && e.info.startsWith("WebRTC")));
   assert.ok(await admin.evaluate(() => macEvents.some(e => e.state === "video" && e.info.includes("截图传输"))));
   await mobile.locator("#screen").hover();
+  const arrow = await mobile.locator(".guest-pointer.visible").boundingBox();
+  const area = await mobile.locator("#screen").boundingBox();
+  assert.ok(arrow && Math.abs(arrow.x + 2 - area.x - area.width/2) < 3);
+  assert.ok(Math.abs(arrow.y + 2 - area.y - area.height/2) < 3);
   await admin.waitForFunction(() => macEvents.some(e => e.event?.type === "move"));
   await mobile.locator("#screen").click();
   await admin.waitForFunction(() => macEvents.some(e => e.event?.type === "click" && e.epoch === "test" &&
     e.request === macEvents.find(m => m.status === "pending").request));
+  // Rejoin without video negotiation to exercise encrypted snapshot input.
+  await mobile.click("#leave");
+  await admin.waitForFunction(() => macEvents.filter(e => e.state === "room").at(-1)?.status === "idle");
+  await admin.evaluate(() => { window.RTCPeerConnection = undefined; macEvents.length = 0; });
+  await visit(macInvite);
+  await admin.waitForFunction(() => macEvents.some(e => e.status === "pending"));
+  await admin.evaluate(() => macRoom.decide("interact", macEvents.find(e => e.status === "pending").request));
+  await mobile.waitForSelector("#screen:visible");
+  await mobile.locator("#screen").click();
+  assert.equal(await mobile.isVisible(".guest-pointer"), true);
+  await admin.waitForFunction(() => macEvents.some(e => e.event?.type === "click" &&
+    e.request === macEvents.find(m => m.status === "pending").request));
+  assert.equal(await mobile.isVisible("#viewer.streaming"), false);
   await admin.evaluate(() => macRoom.stop());
   await mobile.waitForSelector("#choices:visible");
   await admin.evaluate(() => { window.RTCPeerConnection = undefined; window.kind = "window"; });
@@ -336,6 +353,7 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   assert.equal(await admin.locator('[data-action="interact"]').count(), 0);
   await admin.click('[data-action="approve"]');
   await mobile.waitForFunction(() => document.querySelector("#screen").naturalWidth === 2560);
+  assert.equal(await mobile.isVisible(".guest-pointer"), false);
   assert.equal(await mobile.isVisible("#compose"), false);
   await admin.click("#leaveHost");
   assert.deepEqual(errors, []);

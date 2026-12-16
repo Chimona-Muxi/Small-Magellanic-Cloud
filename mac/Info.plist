@@ -3,8 +3,8 @@
 <key>CFBundleIdentifier</key><string>cyou.smallmagellaniccloud.share</string>
 <key>CFBundleName</key><string>SMC Share</string>
 <key>CFBundleExecutable</key><string>Share</string>
-<key>CFBundleVersion</key><string>4</string>
-<key>CFBundleShortVersionString</key><string>0.1.3</string>
+<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleShortVersionString</key><string>0.1.4</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>15.2</string>
 <key>NSHighResolutionCapable</key><true/>

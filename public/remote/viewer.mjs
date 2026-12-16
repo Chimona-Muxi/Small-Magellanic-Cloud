@@ -11,6 +11,9 @@ export function createViewer(root, send, tr, painted) {
   root.innerHTML = `
     <div class="picture">
       <img id="screen" tabindex="0" draggable="false" alt="" />
+      <svg class="guest-pointer" aria-hidden="true" width="22" height="27" viewBox="-2 -2 22 27">
+        <path d="M0 0L1 19L6 14L10 22L14 20L10 12L17 12Z" fill="#1486ff" stroke="white" stroke-width="1.6" stroke-linejoin="round"/>
+      </svg>
       <div class="readout"><span id="domain" dir="auto"></span><span id="pixels"></span></div>
     </div>
     <form id="compose" autocomplete="off">
@@ -23,6 +26,26 @@ export function createViewer(root, send, tr, painted) {
   const fullscreen = installFullscreen(root, tr);
   const screen = root.querySelector("#screen");
   const pixels = root.querySelector("#pixels");
+  const cursor = root.querySelector(".guest-pointer");
+  const picture = root.querySelector(".picture");
+  let cursorPoint;
+  function renderPointer() {
+    cursor.classList.toggle("visible", Boolean(cursorPoint));
+    if (!cursorPoint) return;
+    const box = screen.getBoundingClientRect(), outer = picture.getBoundingClientRect();
+    cursor.style.left = box.left - outer.left + box.width * cursorPoint.x / width - 2 + "px";
+    cursor.style.top = box.top - outer.top + box.height * cursorPoint.y / height - 2 + "px";
+  }
+  const resize = new ResizeObserver(renderPointer);
+  resize.observe(screen);
+  resize.observe(picture);
+  function pointer(p, click = false) {
+    cursorPoint = domain === "Mac" ? p : null;
+    renderPointer();
+    if (cursorPoint && click) cursor.animate([
+      { transform: "scale(.65)" }, { transform: "scale(1)" }
+    ], 200);
+  }
   let frameId;
   screen.onload = () => {
     if (frameId) painted?.(frameId);
@@ -80,7 +103,9 @@ export function createViewer(root, send, tr, painted) {
     cancelMove();
     flushScroll();
     screen.focus({ preventScroll: true });
-    send({ type: "click", ...point(event) });
+    const p = point(event);
+    pointer(p, true);
+    send({ type: "click", ...p });
   }
 
   screen.addEventListener("wheel", event => {
@@ -104,6 +129,7 @@ export function createViewer(root, send, tr, painted) {
   screen.addEventListener("pointermove", event => {
     if (enabled && interactiveTab && event.pointerType === "mouse" && !event.buttons) {
       latest = point(event);
+      pointer(latest);
       pointerTimer ??= setTimeout(() => {
         pointerTimer = null;
         send({ type: "move", ...latest });
@@ -122,7 +148,7 @@ export function createViewer(root, send, tr, painted) {
     gesture = null;
     if (tap && !event.metaKey && !event.ctrlKey && !event.altKey) click(event);
   });
-  screen.addEventListener("pointerleave", () => { cancelMove(); gesture = null; });
+  screen.addEventListener("pointerleave", e => { cancelMove(); gesture = null; if (e.pointerType === "mouse") pointer(null); });
   screen.addEventListener("pointercancel", () => { gesture = null; });
 
   // Only the focused image forwards physical key presses. Tab and all
@@ -155,6 +181,8 @@ export function createViewer(root, send, tr, painted) {
   }
 
   function reset() {
+    pointer(null);
+    screen.classList.remove("virtual");
     fullscreen.exit();
     pixels.textContent = "";
     form.hidden = true;
@@ -175,6 +203,8 @@ export function createViewer(root, send, tr, painted) {
       const watching = data.domain === "Share";
       if (watching) reset();
       domain = data.domain;
+      pointer(null);
+      screen.classList.toggle("virtual", domain === "Mac");
       enabled = !watching;
       screen.tabIndex = watching ? -1 : 0;
       form.hidden = watching;
