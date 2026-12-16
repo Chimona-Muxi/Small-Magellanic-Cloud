@@ -2,6 +2,7 @@ import AppKit
 
 // A captured frame has pixel dimensions, never a preferred window size.
 final class SharePreview: NSView {
+    override var isOpaque: Bool { true }
     var image: NSImage? { didSet { needsDisplay = true } }
 
     var imageRect: CGRect {

@@ -319,6 +319,8 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await admin.evaluate(() => macRoom.decide("interact", macEvents.find(e => e.status === "pending").request));
   await mobile.waitForSelector("#viewer.streaming", { timeout: 15000 });
   assert.equal(await mobile.textContent("#domain"), "Mac");
+  await admin.waitForFunction(() => macEvents.some(e => e.state === "video" && e.info.startsWith("WebRTC")));
+  assert.ok(await admin.evaluate(() => macEvents.some(e => e.state === "video" && e.info.includes("截图传输"))));
   await mobile.locator("#screen").hover();
   await admin.waitForFunction(() => macEvents.some(e => e.event?.type === "move"));
   await mobile.locator("#screen").click();

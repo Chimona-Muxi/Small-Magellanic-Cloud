@@ -23,6 +23,9 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
     var expires = Date.distantPast
     var clipboard = -1
     var picking = false
+    var lastMove = 0.0
+    var lastPreview = 0.0
+    var feedbackUntil = 0.0
 
     func applicationDidFinishLaunching(_ note: Notification) {
         window.title = "Small Magellanic Cloud · 窗口共享"
@@ -123,7 +126,9 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         let epoch = UUID()
         session = epoch
         destination = target
-        web.isHidden = true
+        // Keep the WebKit compositor active underneath the opaque preview.
+        window.makeFirstResponder(nil)
+        web.isHidden = false
         preview.isHidden = false
         menu.button?.title = "■ 停止共享"
         status.stringValue = "正在准备本地预览…"
@@ -133,7 +138,11 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         source.ended = { [weak self] in if self?.session == epoch { self?.finish("窗口共享已结束") } }
         source.send = { [weak self] data, done in
             guard let self, self.session == epoch else { return done() }
-            self.preview.image = NSImage(data: data)
+            let now = ProcessInfo.processInfo.systemUptime
+            if !self.started || now - self.lastPreview >= 0.1 {
+                self.lastPreview = now
+                self.preview.image = NSImage(data: data)
+            }
             self.web.callAsyncJavaScript("await macRoom.draw(image)", arguments: ["image": data.base64EncodedString()], in: nil, in: world) { result in
                 done()
                 guard self.session == epoch else { return }
@@ -197,8 +206,20 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         case "input":
             guard !approved.isEmpty, approved == request, Date() < expires,
                   let event = body["event"] as? [String: Any] else { return }
-            let applied = destination?.apply(event) == true
-            status.stringValue = applied ? "共享中 · 已允许操作" : "操作未执行 · 检查窗口焦点、尺寸和辅助功能权限"
+            let now = ProcessInfo.processInfo.systemUptime
+            let moving = event["type"] as? String == "move"
+            if moving {
+                guard now - lastMove >= 0.06 else { return }
+                lastMove = now
+            }
+            let result = destination?.apply(event) ?? .window
+            if !moving { feedbackUntil = now + 2 }
+            if !moving || now >= feedbackUntil {
+                status.stringValue = result == .delivered && moving ? "共享中 · 允许操作" : result.rawValue
+            }
+        case "video":
+            guard let info = body["info"] as? String else { return }
+            window.title = "SMC Share · " + info
         case "online": break
         case "reconnecting": approved = ""; finish("网络中断，已停止共享")
         default: finish("房间已关闭")
@@ -218,6 +239,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
             return
         }
         decide("interact")
+        destination?.bringForward()
     }
     @objc func watch() { decide("approve") }
     @objc func deny() { decide("deny") }
@@ -245,6 +267,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         clipboard = -1
         web.isHidden = false
         web.evaluateJavaScript("void globalThis.macRoom?.stop()", in: nil, in: world, completionHandler: nil)
+        window.title = "Small Magellanic Cloud · 窗口共享"
         preview.image = nil
         preview.isHidden = true
         menu.button?.title = "SMC"

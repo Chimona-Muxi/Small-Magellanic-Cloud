@@ -30,6 +30,20 @@ private func matches(_ window: AXUIElement, rect: CGRect) -> Bool {
 }
 
 // A visitor never selects a PID, supplies a shortcut, or changes the focused window.
+enum InputResult: String {
+    case delivered = "已提交操作"
+    case permission = "请在辅助功能中重新授权 SMC Share"
+    case background = "已暂停 · 请将共享 App 切到前台"
+    case window = "已暂停 · 请选回共享窗口并取消最小化"
+    case resized = "共享窗口尺寸改变 · 请恢复原尺寸或重新开房"
+    case focus = "无法确认窗口焦点 · 请点击共享窗口内部"
+    case dialog = "已暂停 · 请先在本机处理弹窗"
+    case covered = "目标被遮挡或控件不支持 · 请检查共享窗口"
+    case field = "请点击可编辑的普通文本框"
+    case unsupported = "此控件不接受该操作"
+    case edge = "指针位于窗口边缘或标题栏"
+}
+
 struct WindowInput {
     let id: CGWindowID
     let pid: pid_t
@@ -42,61 +56,93 @@ struct WindowInput {
         size = window.frame.size
     }
 
-    func apply(_ event: [String: Any]) -> Bool {
-        guard AXIsProcessTrusted(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-              let type = event["type"] as? String,
-              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]],
-              let front = list.first(where: { $0[kCGWindowOwnerPID as String] as? Int32 == pid && $0[kCGWindowLayer as String] as? Int == 0 }),
-              front[kCGWindowNumber as String] as? UInt32 == id,
-              let bounds = front[kCGWindowBounds as String] as? NSDictionary,
-              let rect = CGRect(dictionaryRepresentation: bounds),
-              abs(rect.width - size.width) < 2, abs(rect.height - size.height) < 2 else { return false }
+    // Only called by the owner's local approval button. No incoming event
+    // can bring a background app forward or change the selected window.
+    func bringForward() {
+        guard let app = NSRunningApplication(processIdentifier: pid),
+              let rect = selectedBounds() else { return }
+        let ax = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(ax, 0.15)
+        guard let windows = attribute(ax, kAXWindowsAttribute) as? [AXUIElement] else { return }
+        let matching = windows.filter { matches($0, rect: rect) }
+        guard matching.count == 1 else { return }
+        app.activate(options: [])
+        AXUIElementPerformAction(matching[0], kAXRaiseAction as CFString)
+    }
+
+    private func selectedBounds() -> CGRect? {
+        guard let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
+              let item = list.first, item[kCGWindowNumber as String] as? UInt32 == id,
+              item[kCGWindowOwnerPID as String] as? Int32 == pid,
+              item[kCGWindowIsOnscreen as String] as? Bool == true,
+              let bounds = item[kCGWindowBounds as String] as? NSDictionary else { return nil }
+        return CGRect(dictionaryRepresentation: bounds)
+    }
+
+    func apply(_ event: [String: Any]) -> InputResult {
+        guard AXIsProcessTrusted() else { return .permission }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return .background }
+        guard let type = event["type"] as? String, let rect = selectedBounds() else { return .window }
+        guard abs(rect.width - size.width) < 2, abs(rect.height - size.height) < 2 else { return .resized }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.12)
-        guard let focused = element(app, kAXFocusedWindowAttribute), matches(focused, rect: rect),
-              attribute(focused, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
-              (attribute(focused, "AXSheets") as? [Any] ?? []).isEmpty else { return false }
+        guard let focused = element(app, kAXFocusedWindowAttribute), matches(focused, rect: rect) else { return .focus }
+        guard attribute(focused, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
+              (attribute(focused, "AXSheets") as? [Any] ?? []).isEmpty else { return .dialog }
+        // Two windows can have identical bounds. Keep the ID check independent
+        // of accessibility geometry. Ignore non-interactive transparent overlays.
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]],
+              let front = list.first(where: { $0[kCGWindowOwnerPID as String] as? Int32 == pid &&
+                  $0[kCGWindowLayer as String] as? Int == 0 && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 }),
+              front[kCGWindowNumber as String] as? UInt32 == id else { return .window }
 
         if type == "text" || type == "key" {
             guard let field = element(app, kAXFocusedUIElementAttribute),
                   let parent = element(field, kAXWindowAttribute), CFEqual(parent, focused),
                   let role = attribute(field, kAXRoleAttribute) as? String,
                   [kAXTextAreaRole, kAXTextFieldRole].contains(role),
-                  attribute(field, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else { return false }
+                  attribute(field, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else { return .field }
             if type == "text", let text = event["text"] as? String, text.utf8.count <= 16384 {
-                return AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+                return AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success ? .delivered : .unsupported
             }
             guard type == "key", let key = event["key"] as? String,
-                  let code = ["Enter": 36, "Backspace": 51, "Shift+Enter": 36][key] else { return false }
+                  let code = ["Enter": 36, "Backspace": 51, "Shift+Enter": 36][key] else { return .unsupported }
             for down in [true, false] {
                 let keyEvent = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down)
                 keyEvent?.flags = key == "Shift+Enter" ? .maskShift : []
                 keyEvent?.postToPid(pid)
             }
-            return true
+            return .delivered
         }
         guard let x = event["x"] as? Double, let y = event["y"] as? Double,
-              let point = position(x, y, in: rect), point.y > rect.minY + 32 else { return false }
+              let point = position(x, y, in: rect), point.y > rect.minY + 32 else { return .edge }
         var target: AXUIElement?
         guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &target) == .success,
-              let hit = target, let owner = element(hit, kAXWindowAttribute), CFEqual(owner, focused),
-              attribute(hit, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else { return false }
+              let hit = target, CFEqual(hit, focused) || element(hit, kAXWindowAttribute).map({ CFEqual($0, focused) }) == true,
+              attribute(hit, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else { return .covered }
+        if type == "click", let role = attribute(hit, kAXRoleAttribute) as? String,
+           [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole].contains(role) {
+            // Do not retry a timed-out action as a second click.
+            let result = AXUIElementPerformAction(hit, kAXPressAction as CFString)
+            if result == .success { return .delivered }
+            if result != .actionUnsupported { return .unsupported }
+        }
         if type == "wheel", let delta = event["delta"] as? Double, delta.isFinite {
             guard let scroll = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                       wheel1: Int32(max(-1000, min(1000, -delta))), wheel2: 0, wheel3: 0) else { return false }
+                                       wheel1: Int32(max(-1000, min(1000, -delta))), wheel2: 0, wheel3: 0) else { return .unsupported }
             scroll.location = point
             scroll.flags = []
             scroll.postToPid(pid)
-            return true
+            return .delivered
         }
-        guard type == "move" || type == "click" else { return false }
+        guard type == "move" || type == "click" else { return .unsupported }
         let kinds: [CGEventType] = type == "move" ? [.mouseMoved] : [.leftMouseDown, .leftMouseUp]
         for kind in kinds {
-            guard let mouse = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point, mouseButton: .left) else { return false }
+            guard let mouse = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point, mouseButton: .left) else { return .unsupported }
             mouse.flags = []
             mouse.setIntegerValueField(.mouseEventClickState, value: type == "click" ? 1 : 0)
             mouse.postToPid(pid)
         }
-        return true
+        return .delivered
     }
 }

@@ -22,12 +22,15 @@ async function describe(pc, description) {
   return pc.localDescription?.sdp;
 }
 
-export function broadcast(stream, signal, turn, input) {
+export function broadcast(stream, signal, turn, input, videoStatus) {
   if (!stream || !globalThis.RTCPeerConnection) return;
   let pc;
   try { pc = connection(turn); } catch { return; }
   let offer, answered = false, playing = false;
+  let statsTimer;
   function close() {
+    clearInterval(statsTimer);
+    if (!signal.aborted) videoStatus?.(null);
     offer = undefined;
     playing = false;
     pc.close();
@@ -60,16 +63,31 @@ export function broadcast(stream, signal, turn, input) {
     if (!signal.aborted) offer = sdp;
     try {
       const parameters = sender.getParameters();
-      parameters.degradationPreference = "maintain-framerate";
+      parameters.degradationPreference = videoStatus ? "balanced" : "maintain-framerate";
       await sender.setParameters(parameters);
     } catch { /* Optional encoder preference. */ }
+    if (videoStatus && !signal.aborted && pc.connectionState !== "closed") {
+      statsTimer = setInterval(async () => {
+        if (!playing || signal.aborted) return;
+        try {
+          const stats = await sender.getStats();
+          if (signal.aborted || !playing) return;
+          stats.forEach(s => {
+            if (s.type === "outbound-rtp" && s.frameWidth) videoStatus(s);
+          });
+        } catch { /* Some WebKit versions omit sender stats. */ }
+      }, 2000);
+    }
   })().catch(close);
   return {
     get offer() { return offer; },
     get live() { return playing && pc.connectionState === "connected"; },
     async receive(message) {
       if (message.type === "fallback") return close();
-      if (message.type === "playing" && answered) playing = true;
+      if (message.type === "playing" && answered) {
+        playing = true;
+        videoStatus?.({});
+      }
       if (message.type !== "answer" || !offer || answered || typeof message.sdp !== "string") return;
       answered = true;
       try { await pc.setRemoteDescription({ type: "answer", sdp: message.sdp }); }

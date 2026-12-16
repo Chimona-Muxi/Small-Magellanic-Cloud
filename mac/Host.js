@@ -3,6 +3,29 @@ const notify = body => window.webkit.messageHandlers.room.postMessage({ ...body,
 const canvas = document.createElement("canvas");
 const ctx = canvas.getContext("2d", { alpha: false });
 let host, media, latest, currentRequest, closed = false;
+const still = document.createElement("canvas");
+let cacheSource, cacheImage, lastChange = 0;
+function snapshot(fast) {
+  // Keep motion frames small while negotiating or relaying. Restore detail
+  // as soon as the window settles, even if the source has stopped emitting.
+  if (!fast && latest.length <= 1800000) return latest;
+  if (fast && cacheSource === latest) return cacheImage;
+  let factor = fast ? Math.min(1, 1600 / Math.max(canvas.width, canvas.height)) : 1;
+  for (const quality of fast ? [.82, .74, .68, .64] : [.94, .87, .8, .72]) {
+    still.width = Math.max(1, Math.round(canvas.width * factor));
+    still.height = Math.max(1, Math.round(canvas.height * factor));
+    const paint = still.getContext("2d", { alpha: false });
+    paint.imageSmoothingQuality = "high";
+    paint.drawImage(canvas, 0, 0, still.width, still.height);
+    const encoded = still.toDataURL("image/jpeg", quality).split(",")[1];
+    if (encoded.length <= (fast ? 260000 : 1800000)) {
+      if (fast) { cacheSource = latest; cacheImage = encoded; }
+      return encoded;
+    }
+    factor *= .74;
+  }
+  throw Error("captureFailed");
+}
 async function draw(image) {
   const img = new Image();
   img.src = "data:image/jpeg;base64," + image;
@@ -13,6 +36,7 @@ async function draw(image) {
     canvas.height = img.height;
   }
   ctx.drawImage(img, 0, 0);
+  if (latest !== image) lastChange = performance.now();
   latest = image;
 }
 async function start() {
@@ -36,14 +60,27 @@ async function start() {
       // Refresh a static canvas for receivers which attach after the first frame.
       const timer = setInterval(() => ctx.drawImage(canvas, 0, 0), 500);
       signal.addEventListener("abort", () => clearInterval(timer), { once: true });
+      let live = false, lastInfo = "";
+      function report(info) {
+        if (!signal.aborted && !closed && info !== lastInfo) notify({ state: "video", info });
+        lastInfo = info;
+      }
       return {
+        videoStatus(stats) {
+          live = Boolean(stats);
+          if (!live) return report("截图传输");
+          const size = stats.frameWidth ? " · " + stats.frameWidth + " × " + stats.frameHeight : "";
+          const fps = Number.isFinite(stats.framesPerSecond) ? " · " + Math.round(stats.framesPerSecond) + " FPS" : "";
+          report("WebRTC" + size + fps);
+        },
         stream: media, control, files: false,
         input(event) {
           if (!closed && control && !signal.aborted) notify({ state: "input", request, event });
         },
-        async frame() {
-          const image = latest.length <= 1800000 ? latest : canvas.toDataURL("image/jpeg", .55).split(",")[1];
-          if (image.length > 1800000) throw Error("captureFailed");
+        async frame(fast) {
+          const motion = fast && performance.now() - lastChange < 500;
+          const image = snapshot(motion);
+          if (!live) report(motion ? "截图传输 · 动态" : "截图传输 · 高清");
           return { image, format: "jpeg", domain: control ? "Mac" : "Share" };
         }
       };

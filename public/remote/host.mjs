@@ -101,7 +101,7 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
         const input = peer.session.control ? event => {
           if (peer.status === "active" && room.until > Date.now() && !abort.signal.aborted) peer.session.input(event);
         } : null;
-        peer.video = broadcast(peer.session.stream, abort.signal, turn, input);
+        peer.video = broadcast(peer.session.stream, abort.signal, turn, input, peer.session.videoStatus);
       }
       let last, offered, still = 0, lastDomain, sentAt = 0;
       peer.frames = peer.painted = 0;
