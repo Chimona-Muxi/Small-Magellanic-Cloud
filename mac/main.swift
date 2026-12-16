@@ -16,6 +16,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
     var web: WKWebView!
     var capture: Capture?
     var destination: WindowInput?
+    private var backgroundAllowed = false
     var invitation = "", pending = "", approved = ""
     var session = UUID()
     var preparing = false
@@ -205,19 +206,19 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
             let mode = body["status"] as? String
             if pending != request || mode != "pending" { permissionTimer?.invalidate() }
             pending = mode == "pending" ? request : ""
-            if approved != request { approved = ""; preview.setPointer(nil) }
+            if approved != request || mode == "idle" { backgroundAllowed = false; approved = ""; preview.setPointer(nil) }
             if mode == "idle" {
                 menu.button?.title = "■ 停止共享"
                 menu.button?.toolTip = nil
             }
             if !pending.isEmpty {
-                status.stringValue = "访客申请加入 · 允许操作会开放当前窗口的点击和文字输入"
-                buttons([("仅观看", #selector(watch)), ("允许操作", #selector(allow)), ("拒绝", #selector(deny)), ("停止共享", #selector(stop))])
+                status.stringValue = "访客申请加入 · 后台模式允许切换应用后继续点击和滚动"
+                buttons([("仅观看", #selector(watch)), ("前台操作", #selector(allow)), ("允许后台操作", #selector(allowBackground)), ("拒绝", #selector(deny)), ("停止共享", #selector(stop))])
                 NSApp.requestUserAttention(.informationalRequest)
                 window.makeKeyAndOrderFront(nil)
             } else {
                 status.stringValue = mode == "idle" ? (lastClick.map { "访客已离开 · " + $0 } ?? "等待访客 · 复制邀请发给朋友") :
-                    approved.isEmpty ? "共享中 · 仅观看" : "已授权 · 请将共享窗口置于前台，切换窗口暂停操作"
+                    approved.isEmpty ? "共享中 · 仅观看" : (backgroundAllowed ? "已授权 · 后台可点击和滚动，键盘仅限前台" : "已授权 · 切换应用暂停操作")
                 buttons([("复制邀请", #selector(copyInvite)), ("停止共享", #selector(stop))])
             }
         case "input":
@@ -234,7 +235,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
                 (event["y"] as? Double).map { CGPoint(x: x, y: $0) }
             }
             if let point { preview.setPointer(point) }
-            let result = destination?.apply(event) ?? .window
+            let result = destination?.apply(event, background: backgroundAllowed) ?? .window
             if click, let point { preview.setPointer(point, click: result == .delivered) }
             if !moving {
                 feedbackUntil = now + 5
@@ -255,7 +256,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         case "online":
             if reconnecting {
                 reconnecting = false
-                status.stringValue = approved.isEmpty ? "网络已恢复" : "网络已恢复 · 请保持共享窗口在前台"
+                status.stringValue = approved.isEmpty ? "网络已恢复" : (backgroundAllowed ? "网络已恢复 · 后台操作已开启" : "网络已恢复 · 请保持共享窗口在前台")
             }
         case "reconnecting":
             preview.setPointer(nil)
@@ -273,7 +274,9 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         clipboard = board.changeCount
         status.stringValue = "已复制邀请 · 仅发给可信访客"
     }
-    @objc func allow() {
+    @objc func allow() { authorize(background: false) }
+    @objc func allowBackground() { authorize(background: true) }
+    private func authorize(background: Bool) {
         guard !pending.isEmpty, !reconnecting else { return }
         permissionTimer?.invalidate()
         guard AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) else {
@@ -282,15 +285,16 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
                 guard let self, !self.pending.isEmpty else { timer.invalidate(); return }
                 if AXIsProcessTrusted() {
                     timer.invalidate()
-                    self.status.stringValue = "权限已生效 · 请再点一次允许操作"
+                    self.status.stringValue = "权限已生效 · 请重新选择操作方式"
                 }
             }
             return
         }
         lastClick = nil
         lastAction = "尚未收到点击或键盘操作"
+        backgroundAllowed = background
         decide("interact")
-        destination?.bringForward()
+        if !background { destination?.bringForward() }
     }
     @objc func watch() { decide("approve") }
     @objc func deny() { decide("deny") }
@@ -312,6 +316,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
         let summary = started ? " · " + video + " · " + (lastClick ?? lastAction) : ""
         session = UUID()
+        backgroundAllowed = false
         approved = ""; pending = ""; invitation = ""
         picking = false; started = false
         capture?.stop()

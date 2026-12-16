@@ -149,9 +149,10 @@ struct WindowInput {
         AXUIElementPerformAction(matching[0], kAXRaiseAction as CFString)
     }
 
-    func apply(_ event: [String: Any]) -> InputResult {
+    func apply(_ event: [String: Any], background: Bool = false) -> InputResult {
         guard AXIsProcessTrusted() else { return .permission }
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return .background }
+        let active = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+        guard active || background else { return .background }
         guard let type = event["type"] as? String else { return .unsupported }
         guard let list = visibleWindows() else { return .unavailable }
         guard let rect = sharedBounds(in: list, id: id, pid: pid) else { return .window }
@@ -159,6 +160,7 @@ struct WindowInput {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.12)
         if type == "text" || type == "key" {
+            guard active else { return .background }
             // Keyboard input has no hit point, so require the front window too.
             let front = list.first { $0[kCGWindowOwnerPID as String] as? Int32 == pid &&
                 $0[kCGWindowLayer as String] as? Int == 0 && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 }
@@ -184,19 +186,34 @@ struct WindowInput {
         }
         guard let x = event["x"] as? Double, let y = event["y"] as? Double,
               let point = position(x, y, in: rect), point.y > rect.minY + 32 else { return .edge }
-        guard topWindow(at: point, in: list) == id else { return .covered }
+        let behind = !active || topWindow(at: point, in: list) != id
+        guard !behind || background else { return .covered }
+        if behind && type == "move" { return .delivered } // preview cursor only
+        func unobstructed(_ windows: [[String: Any]]) -> Bool {
+            if !behind { return topWindow(at: point, in: windows) == id }
+            // An unrelated app may cover the shared window. A sheet or sibling
+            // of the same process must never receive a click intended for it.
+            let own = windows.filter { $0[kCGWindowOwnerPID as String] as? Int32 == pid }
+            return topWindow(at: point, in: own) == id
+        }
+        guard unobstructed(list) else { return .covered }
         var target: AXUIElement?
         var owner: pid_t = 0
-        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &target) == .success,
+        guard AXUIElementCopyElementAtPosition(behind ? app : AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &target) == .success,
               let hit = target, AXUIElementGetPid(hit, &owner) == .success, owner == pid,
               attribute(hit, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else { return .noTarget }
         let window = (attribute(hit, kAXRoleAttribute) as? String == kAXWindowRole)
             ? hit : (element(hit, kAXWindowAttribute) ?? element(hit, kAXTopLevelUIElementAttribute))
         guard let window, ordinaryWindow(window), belongsToWindow(hit, window) else { return .dialog }
+        if behind {
+            guard matches(window, rect: rect),
+                  let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement],
+                  windows.filter({ matches($0, rect: rect) }).count == 1 else { return .otherWindow }
+        }
         guard let current = visibleWindows() else { return .unavailable }
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+        guard (NSWorkspace.shared.frontmostApplication?.processIdentifier == pid) == active,
               sharedBounds(in: current, id: id, pid: pid) == rect else { return .changed }
-        guard topWindow(at: point, in: current) == id else { return .covered }
+        guard unobstructed(current) else { return .covered }
         if type == "click", let role = attribute(hit, kAXRoleAttribute) as? String,
            [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole].contains(role) {
             // Do not retry a timed-out action as a second click.
@@ -205,6 +222,27 @@ struct WindowInput {
             if result != .actionUnsupported { return .unsupported }
         }
         if type == "wheel", let delta = event["delta"] as? Double, delta.isFinite {
+            if behind {
+                // Only move the selected control's own scroll bar in background.
+                var node = hit
+                for _ in 0..<16 {
+                    if CFEqual(node, window) { break }
+                    if let bar = element(node, kAXVerticalScrollBarAttribute),
+                       belongsToWindow(bar, window),
+                       let value = attribute(bar, kAXValueAttribute) as? Double,
+                       attribute(bar, kAXRoleAttribute) as? String == kAXScrollBarRole {
+                        let minValue = attribute(bar, kAXMinValueAttribute) as? Double ?? 0
+                        let maxValue = attribute(bar, kAXMaxValueAttribute) as? Double ?? 1
+                        guard maxValue > minValue, value >= minValue, value <= maxValue else { return .unsupported }
+                        let step = max(-0.1, min(0.1, delta / 5000))
+                        let next = max(minValue, min(maxValue, value + step * (maxValue - minValue)))
+                        return AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, NSNumber(value: next)) == .success ? .delivered : .unsupported
+                    }
+                    guard let parent = element(node, kAXParentAttribute) else { break }
+                    node = parent
+                }
+                return .unsupported
+            }
             guard let scroll = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
                                        wheel1: Int32(max(-1000, min(1000, -delta))), wheel2: 0, wheel3: 0) else { return .unsupported }
             scroll.location = point

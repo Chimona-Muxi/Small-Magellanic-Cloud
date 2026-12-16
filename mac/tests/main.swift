@@ -18,7 +18,7 @@ let bar = NSStackView()
 let label = NSTextField(labelWithString: "等待访客 · 复制邀请发给朋友")
 let content = panel.contentView!
 preview.install(in: content, web: NSView(), status: label, bar: bar)
-for titles in [["复制邀请", "停止共享"], ["仅观看", "允许操作", "拒绝", "停止共享"]] {
+for titles in [["复制邀请", "停止共享"], ["仅观看", "前台操作", "允许后台操作", "拒绝", "停止共享"]] {
     for item in bar.arrangedSubviews { bar.removeArrangedSubview(item); item.removeFromSuperview() }
     for title in titles {
         let button = NSButton(title: title, target: nil, action: nil)
