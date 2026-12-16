@@ -9,7 +9,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 520),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     let status = NSTextField(labelWithString: "正在连接私人空间…")
-    let preview = NSImageView()
+    let preview = SharePreview()
     let bar = NSStackView()
     let picker = SCContentSharingPicker.shared
     let menu = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -37,31 +37,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         web = WKWebView(frame: .zero, configuration: config)
         web.configuration.preferences.inactiveSchedulingPolicy = .none
         web.navigationDelegate = self
-        preview.imageScaling = .scaleProportionallyUpOrDown
-        preview.wantsLayer = true
-        preview.layer?.backgroundColor = NSColor.black.cgColor
-        status.font = .systemFont(ofSize: 16, weight: .medium)
-        status.lineBreakMode = .byTruncatingTail
-        bar.spacing = 10
-        for view in [web!, preview, status, bar] as [NSView] {
-            content.addSubview(view)
-            view.translatesAutoresizingMaskIntoConstraints = false
-        }
-        for panel in [web!, preview] as [NSView] {
-            NSLayoutConstraint.activate([
-                panel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-                panel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
-                panel.topAnchor.constraint(equalTo: content.topAnchor, constant: 48),
-                panel.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -64)
-            ])
-        }
-        NSLayoutConstraint.activate([
-            status.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            status.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            status.topAnchor.constraint(equalTo: content.topAnchor, constant: 14),
-            bar.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            bar.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -17)
-        ])
+        preview.install(in: content, web: web, status: status, bar: bar)
         let main = NSMenu()
         let appMenu = NSMenu()
         main.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = appMenu

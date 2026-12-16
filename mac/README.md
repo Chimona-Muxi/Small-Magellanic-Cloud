@@ -21,7 +21,7 @@ ScreenCaptureKit 以最长边 2560 像素、最高 30 帧每秒采集，不放�
 在仓库根目录运行 `mac/build.command` 后，执行以下命令检查坐标和 WebKit 视频协商。测试使用生成画面，不请求屏幕或辅助功能权限。
 
 ```sh
-xcrun swiftc -swift-version 5 -module-cache-path "$PWD/mac/build/swift-cache" mac/Input.swift mac/tests/main.swift -o mac/build/check
+xcrun swiftc -swift-version 5 -module-cache-path "$PWD/mac/build/swift-cache" mac/Input.swift mac/SharePreview.swift mac/tests/main.swift -o mac/build/check
 mac/build/check
 SMC_BROWSER_TEST=1 node --test test/*.test.mjs
 ```
