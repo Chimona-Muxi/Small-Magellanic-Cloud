@@ -39,9 +39,15 @@ preview.setPointer(nil)
 precondition(preview.pointerLocation == nil)
 func item(_ id: Int, _ x: Double) -> [String: Any] {
     [kCGWindowNumber as String: NSNumber(value: id),
+     kCGWindowOwnerPID as String: NSNumber(value: 42),
+     kCGWindowLayer as String: 0,
      kCGWindowBounds as String: CGRect(x: x, y: 0, width: 100, height: 100).dictionaryRepresentation]
 }
 let stack = [item(1, 50), item(2, 0)]
+precondition(sharedBounds(in: stack, id: 2, pid: 42) == CGRect(x: 0, y: 0, width: 100, height: 100))
+precondition(sharedBounds(in: stack, id: 2, pid: 43) == nil)
+precondition(sharedBounds(in: stack, id: 3, pid: 42) == nil)
+precondition(sharedBounds(in: [], id: 2, pid: 42) == nil)
 precondition(topWindow(at: CGPoint(x: 60, y: 45), in: stack) == 1)
 precondition(topWindow(at: CGPoint(x: 10, y: 45), in: stack) == 2)
 precondition(topWindow(at: CGPoint(x: 160, y: 45), in: stack) == nil)

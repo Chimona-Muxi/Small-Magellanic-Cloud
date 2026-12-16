@@ -34,11 +34,15 @@ enum InputResult: String {
     case delivered = "已提交操作"
     case permission = "系统未授权当前版本 · 请检查设备控制和数据访问"
     case background = "已暂停 · 请将共享 App 切到前台"
-    case window = "已暂停 · 请选回共享窗口并取消最小化"
+    case window = "已暂停 · 当前桌面未找到所选窗口"
+    case unavailable = "系统未返回可见窗口列表"
+    case otherWindow = "键盘已暂停 · 当前最前窗口与共享窗口不同"
+    case noTarget = "未能识别点击位置的控件或所属应用"
+    case changed = "操作期间窗口或前台应用已改变"
     case resized = "共享窗口尺寸改变 · 请恢复原尺寸或重新开房"
     case focus = "无法确认窗口焦点 · 请点击共享窗口内部"
     case dialog = "已暂停 · 请先在本机处理弹窗"
-    case covered = "目标被遮挡或控件不支持 · 请检查共享窗口"
+    case covered = "点击位置有其他窗口遮挡"
     case field = "请点击可编辑的普通文本框"
     case unsupported = "此控件不接受该操作"
     case edge = "指针位于窗口边缘或标题栏"
@@ -74,6 +78,21 @@ func topWindow(at point: CGPoint, in list: [[String: Any]]) -> CGWindowID? {
     return nil
 }
 
+// Input lists contain only on-screen windows, in front-to-back order.
+// A sibling panel outside the pointer location does not obscure the target.
+func sharedBounds(in list: [[String: Any]], id: CGWindowID, pid: pid_t) -> CGRect? {
+    guard let item = list.first(where: { $0[kCGWindowNumber as String] as? UInt32 == id }),
+          item[kCGWindowOwnerPID as String] as? Int32 == pid,
+          item[kCGWindowLayer as String] as? Int == 0,
+          (item[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+          let bounds = item[kCGWindowBounds as String] as? NSDictionary else { return nil }
+    return CGRect(dictionaryRepresentation: bounds)
+}
+
+private func visibleWindows() -> [[String: Any]]? {
+    CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]]
+}
+
 struct WindowInput {
     let id: CGWindowID
     let pid: pid_t
@@ -90,7 +109,7 @@ struct WindowInput {
     // can bring a background app forward or change the selected window.
     func bringForward() {
         guard let app = NSRunningApplication(processIdentifier: pid),
-              let rect = selectedBounds() else { return }
+              let list = visibleWindows(), let rect = sharedBounds(in: list, id: id, pid: pid) else { return }
         let ax = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(ax, 0.15)
         guard let windows = attribute(ax, kAXWindowsAttribute) as? [AXUIElement] else { return }
@@ -101,30 +120,20 @@ struct WindowInput {
         AXUIElementPerformAction(matching[0], kAXRaiseAction as CFString)
     }
 
-    private func selectedBounds() -> CGRect? {
-        guard let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
-              let item = list.first, item[kCGWindowNumber as String] as? UInt32 == id,
-              item[kCGWindowOwnerPID as String] as? Int32 == pid,
-              item[kCGWindowIsOnscreen as String] as? Bool == true,
-              let bounds = item[kCGWindowBounds as String] as? NSDictionary else { return nil }
-        return CGRect(dictionaryRepresentation: bounds)
-    }
-
     func apply(_ event: [String: Any]) -> InputResult {
         guard AXIsProcessTrusted() else { return .permission }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return .background }
-        guard let type = event["type"] as? String, let rect = selectedBounds() else { return .window }
+        guard let type = event["type"] as? String else { return .unsupported }
+        guard let list = visibleWindows() else { return .unavailable }
+        guard let rect = sharedBounds(in: list, id: id, pid: pid) else { return .window }
         guard abs(rect.width - size.width) < 2, abs(rect.height - size.height) < 2 else { return .resized }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.12)
-        // Two windows can have identical bounds. Keep the ID check independent
-        // of accessibility geometry. Ignore non-interactive transparent overlays.
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]],
-              let front = list.first(where: { $0[kCGWindowOwnerPID as String] as? Int32 == pid &&
-                  $0[kCGWindowLayer as String] as? Int == 0 && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 }),
-              front[kCGWindowNumber as String] as? UInt32 == id else { return .window }
-
         if type == "text" || type == "key" {
+            // Keyboard input has no hit point, so require the front window too.
+            let front = list.first { $0[kCGWindowOwnerPID as String] as? Int32 == pid &&
+                $0[kCGWindowLayer as String] as? Int == 0 && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 }
+            guard front?[kCGWindowNumber as String] as? UInt32 == id else { return .otherWindow }
             guard let focused = element(app, kAXFocusedWindowAttribute), matches(focused, rect: rect) else { return .focus }
             guard ordinaryWindow(focused) else { return .dialog }
             guard let field = element(app, kAXFocusedUIElementAttribute),
@@ -151,14 +160,14 @@ struct WindowInput {
         var owner: pid_t = 0
         guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &target) == .success,
               let hit = target, AXUIElementGetPid(hit, &owner) == .success, owner == pid,
-              attribute(hit, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else { return .covered }
+              attribute(hit, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else { return .noTarget }
         let window = (attribute(hit, kAXRoleAttribute) as? String == kAXWindowRole)
             ? hit : (element(hit, kAXWindowAttribute) ?? element(hit, kAXTopLevelUIElementAttribute))
         guard let window, ordinaryWindow(window), belongsToWindow(hit, window) else { return .dialog }
+        guard let current = visibleWindows() else { return .unavailable }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-              selectedBounds() == rect,
-              let current = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]],
-              topWindow(at: point, in: current) == id else { return .covered }
+              sharedBounds(in: current, id: id, pid: pid) == rect else { return .changed }
+        guard topWindow(at: point, in: current) == id else { return .covered }
         if type == "click", let role = attribute(hit, kAXRoleAttribute) as? String,
            [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole].contains(role) {
             // Do not retry a timed-out action as a second click.

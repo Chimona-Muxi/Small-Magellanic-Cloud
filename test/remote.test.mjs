@@ -338,7 +338,7 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await admin.waitForFunction(() => macEvents.some(e => e.status === "pending"));
   await admin.evaluate(() => macRoom.decide("interact", macEvents.find(e => e.status === "pending").request));
   await mobile.waitForSelector("#screen:visible");
-  await mobile.locator("#screen").click();
+  await mobile.locator("#screen").tap();
   assert.equal(await mobile.isVisible(".guest-pointer"), true);
   await admin.waitForFunction(() => macEvents.some(e => e.event?.type === "click" &&
     e.request === macEvents.find(m => m.status === "pending").request));

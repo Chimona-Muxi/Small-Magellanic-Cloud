@@ -28,6 +28,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
     var feedbackUntil = 0.0
     var activity: NSObjectProtocol?
     var reconnecting = false
+    var lastClick: String?
     var lastAction = "尚未收到点击或键盘操作"
     var video = "等待视频连接"
     var permissionTimer: Timer?
@@ -143,6 +144,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "实时窗口共享")
         status.toolTip = nil
         reconnecting = false
+        lastClick = nil
         lastAction = "尚未收到点击或键盘操作"
         video = "等待视频连接"
         source.ended = { [weak self] in if self?.session == epoch { self?.finish("窗口共享已结束") } }
@@ -214,7 +216,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
                 NSApp.requestUserAttention(.informationalRequest)
                 window.makeKeyAndOrderFront(nil)
             } else {
-                status.stringValue = mode == "idle" ? "等待访客 · 复制邀请发给朋友" :
+                status.stringValue = mode == "idle" ? (lastClick.map { "访客已离开 · " + $0 } ?? "等待访客 · 复制邀请发给朋友") :
                     approved.isEmpty ? "共享中 · 仅观看" : "已授权 · 请将共享窗口置于前台，切换窗口暂停操作"
                 buttons([("复制邀请", #selector(copyInvite)), ("停止共享", #selector(stop))])
             }
@@ -237,6 +239,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
             if !moving {
                 feedbackUntil = now + 5
                 lastAction = (event["type"] as? String == "click" ? "点击" : "输入") + " · " + result.rawValue
+                if click { lastClick = lastAction }
                 menu.button?.title = result == .delivered ? "■ 停止共享" : "操作暂停 · ■ 停止共享"
                 menu.button?.toolTip = lastAction
             }
@@ -282,6 +285,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
             }
             return
         }
+        lastClick = nil
         lastAction = "尚未收到点击或键盘操作"
         decide("interact")
         destination?.bringForward()
@@ -304,7 +308,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
     func finish(_ text: String) {
         permissionTimer?.invalidate()
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
-        let summary = started ? " · " + video + " · " + lastAction : ""
+        let summary = started ? " · " + video + " · " + (lastClick ?? lastAction) : ""
         session = UUID()
         approved = ""; pending = ""; invitation = ""
         picking = false; started = false
