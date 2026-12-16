@@ -60,9 +60,14 @@
           <button id="pick" class="option">
             <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="5" width="26" height="22" rx="3"/><path d="M3 11h26M8 8h1m3 0h1M16 23v-8m-4 4 4-4 4 4"/></svg>
             <strong data-i18n="remote.pick"></strong>
-            <span data-i18n="remote.watch"></span>
+            <span aria-hidden="true">→</span>
           </button>
           <p data-i18n="remote.watchHint"></p>
+          <details>
+            <summary data-i18n="remote.enableTab"></summary>
+            <p data-i18n="remote.tabHelp"></p>
+            <a class="button" href="/remote/chrome-share.zip" download data-i18n="remote.getExtension"></a>
+          </details>
           <details>
             <summary data-i18n="remote.settings"></summary>
             <label><span data-i18n="remote.name"></span>

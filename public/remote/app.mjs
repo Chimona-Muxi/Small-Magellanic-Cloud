@@ -1,3 +1,4 @@
+import { receiveVideo } from "./live.mjs";
 import { t, currentLanguage } from "/preferences.mjs?v=20261215";
 import { digest, transport } from "./channel.mjs";
 import { connect, readInvite } from "./client.mjs";
@@ -10,7 +11,9 @@ import { createViewer } from "./viewer.mjs";
 const $ = id => document.getElementById(id);
 const tr = key => t("remote." + key);
 const api = transport(location.origin);
-const viewer = createViewer($("viewer"), event => client?.input(event), tr);
+const viewer = createViewer($("viewer"), event => { if (!receiver.input(event)) client?.input(event); }, tr,
+  frameId => client?.send({ type: "painted", frameId }));
+const receiver = receiveVideo($("viewer"), message => client?.send(message));
 const preview = installFullscreen($("preview"), tr);
 $("source").ondblclick = preview.toggle;
 const time = stamp => new Date(stamp).toLocaleTimeString(currentLanguage(), { hour: "2-digit", minute: "2-digit" });
@@ -62,6 +65,7 @@ function reset(reason = "") {
   invitation = guest = null;
   adding = choosing = false;
   rooms = [];
+  receiver.reset();
   viewer.reset();
   $("viewer").hidden = true;
   preview.exit();
@@ -111,6 +115,7 @@ function enter({ name, key }) {
       }
       if (message.image) {
         viewer.frame(message);
+        if (target === "Share") receiver.start(message.offer);
         if (target === "Share" && message.transfer) {
           const { id, secret } = message.transfer;
           updateFiles($("viewer"), { id, secret });
@@ -186,10 +191,11 @@ function roomCard(room) {
   function add(type, primary = false) {
     const button = document.createElement("button");
     button.className = primary ? "button primary" : "button";
-    button.textContent = tr(type);
+    button.textContent = tr(type === "approve" && surface ? "watch" : type);
     button.dataset.action = type;
     button.onclick = () => {
       if (type === "copyKey") return copyInvite(room, button);
+      if (type === "interact" && !surface?.controlHandle()) return renderManager();
       button.disabled = true;
       command({ type, name: room.name, request: room.request });
     };
@@ -197,11 +203,12 @@ function roomCard(room) {
   }
   if (room.status === "pending") {
     subtitle.textContent = tr("request");
-    add("approve", true);
+    if (surface?.controlHandle()) add("interact", true);
+    add("approve", !surface?.controlHandle());
     add("deny");
   } else {
     if (room.status === "idle") hint.textContent = tr(room.approval ? "approveHint" : "share");
-    add("copyKey", room.status === "idle");
+    if (!surface || room.status === "idle") add("copyKey", room.status === "idle");
   }
   if (!surface) add("revoke");
   card.append(name, subtitle);
@@ -211,7 +218,7 @@ function roomCard(room) {
 }
 
 function renderManager() {
-  $("device").textContent = surface ? tr(rooms[0]?.status === "active" ? "live" : "preview") : tr("online");
+  $("device").textContent = surface ? tr(rooms[0]?.interactive ? "controlling" : rooms[0]?.status === "active" ? "live" : "preview") : tr("online");
   $("leaveHost").textContent = tr(surface ? "finish" : "leavePanel");
   $("preview").hidden = !surface;
   $("picker").hidden = Boolean(surface);
@@ -243,7 +250,10 @@ function updateManager(message) {
       $("label").value = "";
     }
   }
-  if (surface) updateFiles($("preview"), message.transfer);
+  if (surface) {
+    updateFiles($("preview"), message.transfer);
+
+  }
   rooms = message.rooms;
   if (message.error) show(message.error);
   else if (notice === "invalid") show();
@@ -283,6 +293,9 @@ $("pick").onclick = async () => {
     const source = await chooseSurface(() => { if (attempt === generation) reset("ended"); });
     if (attempt !== generation) return source.close();
     surface = source;
+    source.stream.getVideoTracks()[0].addEventListener("capturehandlechange", () => {
+      if (surface === source && rooms[0]?.status === "pending") renderManager();
+    });
     const video = source.preview;
     function dimensions() {
       if (!video.videoHeight) return;
@@ -296,7 +309,22 @@ $("pick").onclick = async () => {
     renderManager();
     show("starting");
     const host = await startHost({
-      api, targets: ["Share"], open: async () => ({ frame: source.frame }),
+      api, targets: ["Share"], open: async (_, signal, grant) => {
+        const handle = grant && source.controlHandle();
+        if (!handle) return { frame: source.frame, stream: source.stream };
+        const valid = () => !signal.aborted && source.controlHandle() === handle;
+        const check = setInterval(() => {
+          if (!valid() && attempt === generation) reset("ended");
+        }, 400);
+        signal.addEventListener("abort", () => clearInterval(check), { once: true });
+        return {
+          stream: source.stream, control: true,
+          async frame(fast) { return { ...await source.frame(fast), domain: "chatgpt.com" }; },
+          input(event) {
+            if (valid()) window.postMessage({ type: "smc-input", handle, event }, location.origin);
+          }
+        };
+      },
       update: updateManager, state: status => { if (attempt === generation) connectionState(status); }
     });
     if (generation !== attempt) return host.shutdown();

@@ -26,10 +26,11 @@ function base64(blob) {
 
 // Text and diagrams usually fit losslessly. Preserve the dimensions of
 // photos first, and only reduce resolution if even JPEG exceeds the budget.
-async function snapshot(video, canvas, context, validate) {
+async function snapshot(video, canvas, context, validate, fast) {
   const { videoWidth, videoHeight } = video;
   if (video.readyState < 2 || !videoWidth || !videoHeight) throw Error("captureFailed");
-  const [width, height] = fitSource(videoWidth, videoHeight);
+  const factor = fast ? Math.min(1, 1280 / Math.max(videoWidth, videoHeight)) : 1;
+  const [width, height] = fitSource(videoWidth * factor, videoHeight * factor);
   for (const scale of [1, .8, .6, .4, .25]) {
     validate();
     const w = Math.max(1, Math.round(width * scale));
@@ -38,10 +39,10 @@ async function snapshot(video, canvas, context, validate) {
     if (canvas.height !== h) canvas.height = h;
     context.imageSmoothingQuality = "high";
     context.drawImage(video, 0, 0, w, h);
-    for (const quality of scale === 1 ? [null, .96, .87, .76] : [.87, .74]) {
+    for (const quality of fast ? [.78] : scale === 1 ? [null, .96, .87, .76] : [.87, .74]) {
       validate();
       const blob = await encode(canvas, quality ? "image/jpeg" : "image/png", quality);
-      if (!blob?.size || blob.size > frameBytes) continue;
+      if (!blob?.size || blob.size > (fast ? 110000 : frameBytes)) continue;
       const image = await base64(blob);
       validate();
       return { image, format: blob.type === "image/png" ? "png" : "jpeg", domain: "Share" };
@@ -64,7 +65,7 @@ export async function chooseSurface(onEnded) {
       audio: false,
       video: {
         width: { ideal: maxEdge }, height: { ideal: maxEdge },
-        frameRate: { ideal: 15, max: 24 }
+        frameRate: { ideal: 30, max: 30 }
       },
       selfBrowserSurface: "exclude",
       monitorTypeSurfaces: "exclude",
@@ -128,16 +129,21 @@ export async function chooseSurface(onEnded) {
     if (!preview.videoWidth || !preview.videoHeight || preview.readyState < 2) throw Error("captureFailed");
     ready = true;
 
-    async function frame() {
+    async function frame(fast = false) {
       try {
         validate();
-        return await snapshot(preview, canvas, context, validate);
+        return await snapshot(preview, canvas, context, validate, fast);
       } catch (error) {
         end();
         throw Error(error.message === "unsafeSurface" ? "unsafeSurface" : "captureFailed");
       }
     }
-    return { preview, kind, frame, close };
+    function controlHandle() {
+      const ref = track.getCaptureHandle?.();
+      return kind === "browser" && ref?.origin === "https://chatgpt.com" &&
+        /^smc-[a-f0-9-]{36}$/.test(ref.handle) ? ref.handle : null;
+    }
+    return { preview, kind, frame, close, stream, controlHandle };
   } catch (error) {
     close();
     throw Error(error.message === "unsafeSurface" ? "unsafeSurface" : "captureFailed");

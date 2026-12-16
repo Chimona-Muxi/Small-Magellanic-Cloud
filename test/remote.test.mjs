@@ -69,9 +69,10 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
         window.testTrack = track;
         const kind = window.kind;
         track.getSettings = () => ({ displaySurface: kind });
+        if (kind === "browser") track.getCaptureHandle = () => window.testHandle;
         const interval = setInterval(() => {
           if (!stream.active) return clearInterval(interval);
-          context.fillStyle = "#123456";
+          context.fillStyle = window.changeColor ? "#ff0000" : "#123456";
           context.fillRect(0, 0, 2560, 1440);
           context.fillStyle = "#ffffff";
           context.font = "60px system-ui";
@@ -211,7 +212,16 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await mobile.waitForSelector("#screen[src]");
   assert.equal(await mobile.textContent("#domain"), "View only");
   assert.equal(await mobile.isVisible("#compose"), false);
-  await mobile.waitForFunction(() => document.querySelector("#screen").naturalWidth === 2560);
+  await mobile.waitForFunction(() => document.querySelector("#viewer video").videoWidth > 0 &&
+    document.querySelector("#viewer").classList.contains("streaming"), null, { timeout: 15000 });
+  const started = Date.now();
+  await admin.evaluate(() => { window.changeColor = true; });
+  await mobile.waitForFunction(() => {
+    const c = document.createElement("canvas").getContext("2d");
+    c.drawImage(document.querySelector("#viewer video"), 0, 0, 1, 1);
+    return c.getImageData(0, 0, 1, 1).data[0] > 180;
+  });
+  t.diagnostic("Local synthetic color change to decoded video: " + (Date.now() - started) + " ms");
   await mobile.locator("#viewer").evaluate(root => {
     const data = new DataTransfer();
     data.items.add(new File(["浏览器互传"], "图文.txt"));
@@ -255,5 +265,35 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   assert.equal(await mobile.getAttribute("#screen", "src"), null);
   assert.equal(await admin.evaluate(() => window.testTrack.readyState), "ended");
   assert.equal(await mobile.locator(".expanded").count(), 0);
+  await admin.click("#openRoom");
+  await admin.evaluate(() => {
+    window.kind = "browser";
+    window.testHandle = { origin: "https://chatgpt.com", handle: "smc-" + crypto.randomUUID() };
+    window.received = [];
+    window.addEventListener("message", e => {
+      if (e.data?.type === "smc-input") window.received.push(e.data.event);
+    });
+  });
+  await admin.click("#pick");
+  await visit(await issue(true));
+  await admin.click('[data-action="interact"]');
+  await mobile.waitForSelector("#viewer.streaming", { timeout: 15000 });
+  await mobile.fill("#text", "测试授权");
+  await mobile.click("#compose button");
+  await admin.waitForFunction(() => window.received.some(e => e.text === "测试授权"));
+  await admin.evaluate(() => { window.testHandle = null; });
+  await admin.waitForSelector("#choices:visible");
+  assert.equal(await admin.evaluate(() => window.testTrack.readyState), "ended");
+  await mobile.waitForSelector("#choices:visible");
+  await admin.evaluate(() => { window.RTCPeerConnection = undefined; window.kind = "window"; });
+  await admin.click("#openRoom");
+  await admin.click("#pick");
+  await visit(await issue(true));
+  await admin.waitForSelector(".pending");
+  assert.equal(await admin.locator('[data-action="interact"]').count(), 0);
+  await admin.click('[data-action="approve"]');
+  await mobile.waitForFunction(() => document.querySelector("#screen").naturalWidth === 2560);
+  assert.equal(await mobile.isVisible("#compose"), false);
+  await admin.click("#leaveHost");
   assert.deepEqual(errors, []);
 });

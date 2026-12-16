@@ -1,3 +1,4 @@
+import { broadcast } from "./live.mjs";
 import { channel, credential, delay, digest, randomId, retry } from "./channel.mjs";
 
 const minute = 60000;
@@ -43,7 +44,7 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
     const snapshot = {
       rooms: [...rooms.values()].map(r => ({
         name: r.name, key: r.key, target: r.target, until: r.until,
-        approval: r.approval, status: r.peer?.status || "idle", request: r.peer?.request
+        interactive: Boolean(r.peer?.session?.control), approval: r.approval, status: r.peer?.status || "idle", request: r.peer?.request
       })),
       ...extra
     };
@@ -82,23 +83,57 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
     return api("stop", { token }, { keepalive: true, timeout: 3000 }).catch(() => {});
   }
 
-  async function stream(peer) {
+  async function stream(peer, control = false) {
     const { room, abort } = peer;
     try {
       peer.status = "starting";
       report();
       await publish(peer, { status: "starting", target: room.target, until: room.until });
       abort.signal.throwIfAborted();
-      peer.session = await open(room.target, abort.signal);
+      peer.session = await open(room.target, abort.signal, control);
       if (abort.signal.aborted) return peer.session.close?.();
       if (sharing) peer.transfer = { id: peer.id, secret: randomId() };
-      let last;
-      while (!abort.signal.aborted) {
-        const { image, domain, format } = await peer.session.frame();
-        if (abort.signal.aborted || room.until <= Date.now()) return;
-        if (image !== last) {
-          await publish(peer, { status: "active", target: room.target, until: room.until, image, domain, format, transfer: peer.transfer });
-          last = image;
+      if (peer.session.stream) {
+        const { turn } = await api("ice", { id: peer.id, token }, {
+          signal: abort.signal, timeout: 1200
+        }).catch(() => ({}));
+        if (abort.signal.aborted) return;
+        const input = peer.session.control ? event => {
+          if (peer.status === "active" && room.until > Date.now() && !abort.signal.aborted) peer.session.input(event);
+        } : null;
+        peer.video = broadcast(peer.session.stream, abort.signal, turn, input);
+      }
+      let last, offered, still = 0, lastDomain, sentAt = 0;
+      peer.frames = peer.painted = 0;
+      while (!abort.signal.aborted && room.until > Date.now()) {
+        if (peer.video?.live) {
+          if (Date.now() - lastSync > 20000) return drop(peer, "ended");
+          last = null;
+          await delay(150);
+          continue;
+        }
+        const fast = Boolean(peer.session.stream);
+        // Bound unpainted snapshots, but still allow a lost acknowledgement
+        // or a suspended visitor to recover with a fresh frame.
+        if (fast && peer.frames - peer.painted >= 2 && Date.now() - sentAt < 1000) {
+          await delay(45);
+          continue;
+        }
+        let frame = await peer.session.frame(fast);
+        const offer = peer.video?.offer;
+        const changed = frame.image !== last || frame.domain !== lastDomain || offer !== offered;
+        if (changed) still = 0;
+        const refine = fast && !changed && ++still === 5;
+        if (changed || refine) {
+          last = frame.image;
+          lastDomain = frame.domain;
+          offered = offer;
+          if (refine) frame = await peer.session.frame(false);
+          if (abort.signal.aborted || room.until <= Date.now()) return;
+          if (peer.video?.live) continue;
+          sentAt = Date.now();
+          await publish(peer, { frameId: fast ? ++peer.frames : undefined, status: "active", target: room.target, until: room.until,
+            ...frame, offer, transfer: peer.transfer });
           if (peer.status !== "active") {
             peer.status = "active";
             log("访客已连接");
@@ -147,7 +182,7 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
       const peer = room.peer;
       if (type === "stop" || (type === "revoke" && room.name === message.name)) remove(room);
       else if (peer?.status === "pending" && message.request === peer.request && room.until > Date.now()) {
-        if (type === "approve") void stream(peer);
+        if (type === "approve" || type === "interact") void stream(peer, type === "interact");
         if (type === "deny") drop(peer, "denied");
       }
     }
@@ -177,7 +212,15 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
       return publish(peer, { status: "pending", target: room.target, until: room.until });
     }
     if (manager === peer) return command(msg);
-    if (sharing || peer.status !== "active" || room.until <= Date.now()) return;
+    if (peer.status !== "active" || room.until <= Date.now()) return;
+    if (sharing && msg.type === "painted") {
+      if (Number.isInteger(msg.frameId) && msg.frameId > peer.painted && msg.frameId <= peer.frames) {
+        peer.painted = msg.frameId;
+      }
+      return;
+    }
+    if (sharing && msg.type) return peer.video?.receive(msg);
+    if (sharing && !peer.session.control) return;
     for (const event of (Array.isArray(msg.events) ? msg.events.slice(0, 48) : [])) {
       if (peer.abort.signal.aborted || room.until <= Date.now()) return;
       await peer.session.input(event);

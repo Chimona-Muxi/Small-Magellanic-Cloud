@@ -7,7 +7,7 @@ const navigationKeys = new Set([
   "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"
 ]);
 
-export function createViewer(root, send, tr) {
+export function createViewer(root, send, tr, painted) {
   root.innerHTML = `
     <div class="picture">
       <img id="screen" tabindex="0" draggable="false" alt="" />
@@ -23,8 +23,10 @@ export function createViewer(root, send, tr) {
   const fullscreen = installFullscreen(root, tr);
   const screen = root.querySelector("#screen");
   const pixels = root.querySelector("#pixels");
+  let frameId;
   screen.onload = () => {
-    if (!screen.naturalWidth) return;
+    if (frameId) painted?.(frameId);
+    if (!screen.naturalWidth || root.classList.contains("streaming")) return;
     root.style.setProperty("--aspect", screen.naturalWidth / screen.naturalHeight);
     pixels.textContent = screen.naturalWidth + " × " + screen.naturalHeight;
   };
@@ -150,6 +152,7 @@ export function createViewer(root, send, tr) {
     screen.blur();
     text.blur();
     text.value = domain = domainLabel.textContent = "";
+    frameId = null;
     screen.removeAttribute("src");
   }
 
@@ -163,6 +166,7 @@ export function createViewer(root, send, tr) {
       form.hidden = watching;
       refresh();
     }
+    frameId = data.frameId;
     screen.src = (data.format === "png" ? "data:image/png;base64," : "data:image/jpeg;base64,") + data.image;
   }
 

@@ -1,6 +1,6 @@
 import { chunkEnvelope, maxChunks } from "./public/remote/file-limits.mjs";
 import { envelopeLimit } from "./public/remote/quality.mjs";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 
 const token = () => randomBytes(32).toString("base64url");
 const idOK = value => typeof value === "string" && /^[\w-]{43}$/.test(value);
@@ -238,6 +238,15 @@ export function createRelay({ now = Date.now } = {}) {
       };
     }
     if (!peer || peer.host !== host) fail("ended", 410);
+    if (action === "ice") {
+      const urls = process.env.SMC_TURN_URL;
+      const secret = process.env.SMC_TURN_SECRET;
+      if (!host.local || peer.route === host.root || !secret || !/^turns?:[^\s@]+$/i.test(urls || "")) return {};
+      const until = Math.min(host.routes.get(peer.route), now() + 120 * minute);
+      const username = Math.ceil(until / 1000) + ":" + token().slice(0, 16);
+      const credential = createHmac("sha1", secret).update(username).digest("base64");
+      return { turn: { urls, username, credential } };
+    }
     if (action === "drop") {
       disconnect(peer, reasons.has(body.reason) ? body.reason : "ended");
       return {};
