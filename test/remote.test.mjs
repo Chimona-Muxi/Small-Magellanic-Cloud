@@ -295,6 +295,37 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await admin.waitForSelector("#choices:visible");
   assert.equal(await admin.evaluate(() => window.testTrack.readyState), "ended");
   await mobile.waitForSelector("#choices:visible");
+  // Run the Mac host bridge with generated pixels and a mock native message sink.
+  const macBridge = await readFile("mac/Host.js", "utf8");
+  const modules = await Promise.all(["channel", "live", "host"].map(name => readFile("public/remote/" + name + ".mjs", "utf8")));
+  await admin.evaluate(() => {
+    window.macEvents = [];
+    window.webkit = { messageHandlers: { room: { postMessage: m => window.macEvents.push(m) } } };
+  });
+  await admin.evaluate("(() => {const epoch='test';" +
+    modules.join("\n").replace(/^import .*$/gm, "").replace(/^export /gm, "") + macBridge + "})();");
+  const macInvite = await admin.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1440;
+    canvas.height = 900;
+    canvas.getContext("2d").fillRect(0, 0, 1440, 900);
+    await macRoom.draw(canvas.toDataURL("image/jpeg").split(",")[1]);
+    await macRoom.start();
+    return macEvents.find(m => m.invite).invite;
+  });
+  await visit(macInvite);
+  await admin.waitForFunction(() => macEvents.some(e => e.status === "pending"));
+  assert.equal(await mobile.isVisible("#viewer"), false);
+  await admin.evaluate(() => macRoom.decide("interact", macEvents.find(e => e.status === "pending").request));
+  await mobile.waitForSelector("#viewer.streaming", { timeout: 15000 });
+  assert.equal(await mobile.textContent("#domain"), "Mac");
+  await mobile.locator("#screen").hover();
+  await admin.waitForFunction(() => macEvents.some(e => e.event?.type === "move"));
+  await mobile.locator("#screen").click();
+  await admin.waitForFunction(() => macEvents.some(e => e.event?.type === "click" && e.epoch === "test" &&
+    e.request === macEvents.find(m => m.status === "pending").request));
+  await admin.evaluate(() => macRoom.stop());
+  await mobile.waitForSelector("#choices:visible");
   await admin.evaluate(() => { window.RTCPeerConnection = undefined; window.kind = "window"; });
   await admin.click("#openRoom");
   await admin.click("#pick");

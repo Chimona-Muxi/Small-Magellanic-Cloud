@@ -180,7 +180,7 @@ export function createViewer(root, send, tr, painted) {
       form.hidden = watching;
       refresh();
     }
-    interactiveTab = data.target === "Share" && domain === "chatgpt.com";
+    interactiveTab = data.target === "Share" && ["chatgpt.com", "Mac"].includes(domain);
     frameId = data.frameId;
     screen.src = (data.format === "png" ? "data:image/png;base64," : "data:image/jpeg;base64,") + data.image;
   }

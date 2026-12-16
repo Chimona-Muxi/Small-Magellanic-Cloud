@@ -92,7 +92,7 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
       abort.signal.throwIfAborted();
       peer.session = await open(room.target, abort.signal, control);
       if (abort.signal.aborted) return peer.session.close?.();
-      if (sharing) peer.transfer = { id: peer.id, secret: randomId() };
+      if (sharing && peer.session.files !== false) peer.transfer = { id: peer.id, secret: randomId() };
       if (peer.session.stream) {
         const { turn } = await api("ice", { id: peer.id, token }, {
           signal: abort.signal, timeout: 1200
