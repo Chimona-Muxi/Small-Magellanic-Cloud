@@ -4,22 +4,23 @@ const canvas = document.createElement("canvas");
 const ctx = canvas.getContext("2d", { alpha: false });
 let host, media, latest, currentRequest, closed = false;
 const still = document.createElement("canvas");
-let cacheSource, cacheImage, lastChange = 0;
-function snapshot(fast) {
+let cacheSource, cacheImage, cacheLimit, lastChange = 0;
+function snapshot(fast, push, congested) {
   // Keep motion frames small while negotiating or relaying. Restore detail
   // as soon as the window settles, even if the source has stopped emitting.
-  if (!fast && latest.length <= 1800000) return latest;
-  if (fast && cacheSource === latest) return cacheImage;
-  let factor = fast ? Math.min(1, 1920 / Math.max(canvas.width, canvas.height)) : 1;
-  for (const quality of fast ? [.82, .74, .68, .64] : [.94, .87, .8, .72]) {
+  const limit = !fast ? 1800000 : !push ? 420000 : congested ? 320000 : 960000;
+  if (latest.length <= limit) return latest;
+  if (cacheSource === latest && cacheLimit === limit) return cacheImage;
+  let factor = fast ? Math.min(1, (push && !congested ? 2304 : 1920) / Math.max(canvas.width, canvas.height)) : 1;
+  for (const quality of fast ? [.89, .82, .76, .7] : [.94, .87, .8, .72]) {
     still.width = Math.max(1, Math.round(canvas.width * factor));
     still.height = Math.max(1, Math.round(canvas.height * factor));
     const paint = still.getContext("2d", { alpha: false });
     paint.imageSmoothingQuality = "high";
     paint.drawImage(canvas, 0, 0, still.width, still.height);
     const encoded = still.toDataURL("image/jpeg", quality).split(",")[1];
-    if (encoded.length <= (fast ? 420000 : 1800000)) {
-      if (fast) { cacheSource = latest; cacheImage = encoded; }
+    if (encoded.length <= limit) {
+      cacheSource = latest; cacheImage = encoded; cacheLimit = limit;
       return encoded;
     }
     factor *= .74;
@@ -83,10 +84,10 @@ async function start() {
         input(event) {
           if (!closed && control && !signal.aborted) notify({ state: "input", request, event });
         },
-        async frame(fast) {
+        async frame(fast, push, congested) {
           const motion = fast && performance.now() - lastChange < 500;
-          const image = snapshot(motion);
-          if (!live) report(motion ? "截图传输 · 动态" : "截图传输 · 高清");
+          const image = snapshot(motion, push, congested);
+          if (!live) report((push ? "加密长连接" : "截图传输") + (motion ? " · 动态" : " · 高清"));
           return { image, format: "jpeg", domain: control ? "Mac" : "Share" };
         }
       };
@@ -102,7 +103,7 @@ globalThis.macRoom = {
   stop() {
     closed = true;
     media?.getTracks().forEach(t => t.stop());
-    latest = null;
+    latest = cacheSource = cacheImage = null;
     return host?.shutdown();
   }
 };

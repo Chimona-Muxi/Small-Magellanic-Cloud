@@ -1,3 +1,4 @@
+import { WebSocketServer } from "ws";
 import { chunkEnvelope, maxChunks } from "./public/remote/file-limits.mjs";
 import { envelopeLimit } from "./public/remote/quality.mjs";
 import { createHmac, randomBytes } from "node:crypto";
@@ -265,8 +266,64 @@ export function createRelay({ now = Date.now } = {}) {
   return { dispatch, prune };
 }
 
-export function remoteHandler({ sameOrigin, requirePrivateSession, readBufferBody, privateJson }) {
+// Reuse the HTTP relay's authorization, expiry, ciphertext and replay checks.
+// A subscriber gets only the newest snapshot, with no per-frame poll round trip.
+function attachSocket(server, relay, sameOrigin) {
+  const subscriptions = new Map();
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: envelopeLimit + 1024, perMessageDeflate: false });
+  server.on("upgrade", (req, socket, head) => {
+    if (req.url !== "/api/remote/live" || !req.headers.origin || !sameOrigin(req) ||
+        sockets.clients.size >= 128) return socket.destroy();
+    sockets.handleUpgrade(req, socket, head, ws => {
+      ws.on("error", () => ws.terminate());
+      let watching, outstanding = 0, alive = true;
+      const ping = setInterval(() => {
+        if (!alive) return ws.terminate();
+        alive = false;
+        ws.ping();
+      }, 20000);
+      ws.on("pong", () => { alive = true; });
+      ws.on("close", () => {
+        clearInterval(ping);
+        if (subscriptions.get(watching) === ws) subscriptions.delete(watching);
+      });
+      ws.on("message", async bytes => {
+        let n;
+        try {
+          const { action, body, serial } = JSON.parse(bytes.toString());
+          if (!positive(serial) || !body || !["poll","publish","send","sync"].includes(action) ||
+              outstanding >= 8 || (action === "poll" && watching)) return ws.terminate();
+          if (action !== "publish" && bytes.length > 52024) return ws.terminate();
+          n = serial;
+          outstanding++;
+          if (action === "poll") {
+            if (!idOK(body.id) || !Number.isSafeInteger(body.seq) || body.seq < 0) return ws.terminate();
+            watching = body.id;
+            subscriptions.get(watching)?.terminate();
+            subscriptions.set(watching, ws);
+          }
+          do {
+            const result = await relay.dispatch(action, body, ws);
+            if (ws.readyState !== 1 || (watching && subscriptions.get(watching) !== ws)) return;
+            if (ws.bufferedAmount > envelopeLimit) return ws.terminate();
+            ws.send(JSON.stringify({ n, result }));
+            if (result.seq) body.seq = result.seq;
+            else if (action === "poll") await new Promise(resolve => setTimeout(resolve, 80));
+          } while (action === "poll" && ws.readyState === 1);
+        } catch (err) {
+          if (!n || !err.status) return ws.terminate();
+          if (ws.readyState === 1) ws.send(JSON.stringify({ n, error: err.message }));
+        } finally {
+          if (n) outstanding--;
+        }
+      });
+    });
+  });
+}
+
+export function remoteHandler({ server, sameOrigin, requirePrivateSession, readBufferBody, privateJson }) {
   const relay = createRelay();
+  if (server) attachSocket(server, relay, sameOrigin);
   setInterval(relay.prune, 5000).unref();
   return async function handle(req, res, url) {
     const action = url.pathname.slice("/api/remote/".length);

@@ -35,7 +35,7 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
   async function publish(peer, payload) {
     if (peer.abort.signal.aborted) return;
     const packet = await peer.cipher.seal(payload);
-    await retry(() => api("publish", { token, id: peer.id, allowFiles: Boolean(payload.transfer), ...packet }, { signal: peer.abort.signal }),
+    await retry(() => api("publish", { token, id: peer.id, allowFiles: Boolean(payload.transfer), ...packet }, { signal: peer.abort.signal, lifetime: signal }),
       peer.abort.signal, () => status(false));
   }
 
@@ -95,7 +95,7 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
       if (sharing && peer.session.files !== false) peer.transfer = { id: peer.id, secret: randomId() };
       if (peer.session.stream) {
         const { turn } = await api("ice", { id: peer.id, token }, {
-          signal: abort.signal, timeout: 1200
+          signal: abort.signal, timeout: 3500
         }).catch(() => ({}));
         if (abort.signal.aborted) return;
         const input = peer.session.control ? event => {
@@ -103,8 +103,9 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
         } : null;
         peer.video = broadcast(peer.session.stream, abort.signal, turn, input, peer.session.videoStatus);
       }
-      let last, offered, still = 0, lastDomain, sentAt = 0;
+      let last, offered, still = 0, lastDomain, sentAt = 0, reduceUntil = 0;
       peer.frames = peer.painted = 0;
+      const sending = new Set();
       while (!abort.signal.aborted && room.until > Date.now()) {
         if (peer.video?.live) {
           if (Date.now() - lastSync > 20000) return drop(peer, "ended");
@@ -112,18 +113,21 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
           await delay(150);
           continue;
         }
-        const fast = Boolean(peer.session.stream);
+        const fast = Boolean(peer.session.stream || peer.session.videoStatus);
         // Bound unpainted snapshots, but still allow a lost acknowledgement
         // or a suspended visitor to recover with a fresh frame.
-        if (fast && peer.frames - peer.painted >= 2 && Date.now() - sentAt < 1000) {
-          await delay(45);
+        const push = fast && peer.session.videoStatus && api.live?.(signal);
+        if (push && (sending.size >= 3 || peer.frames - peer.painted >= 4)) reduceUntil = Date.now() + 1200;
+        if (sending.size >= 4) { await Promise.race(sending); continue; }
+        if (fast && peer.frames - peer.painted >= (push ? 5 : 2) && Date.now() - sentAt < 1000) {
+          await delay(push ? 10 : 45);
           continue;
         }
-        let frame = await peer.session.frame(fast);
+        let frame = await peer.session.frame(fast, Boolean(push), Date.now() < reduceUntil);
         const offer = peer.video?.offer;
         const changed = frame.image !== last || frame.domain !== lastDomain || offer !== offered;
         if (changed) still = 0;
-        const refine = fast && !changed && ++still === 16;
+        const refine = fast && !peer.session.videoStatus && !changed && ++still === 16;
         if (changed || refine) {
           last = frame.image;
           lastDomain = frame.domain;
@@ -132,14 +136,23 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
           if (abort.signal.aborted || room.until <= Date.now()) return;
           if (peer.video?.live) continue;
           sentAt = Date.now();
-          await publish(peer, { frameId: fast ? ++peer.frames : undefined, status: "active", target: room.target, until: room.until,
+          const published = publish(peer, { frameId: fast ? ++peer.frames : undefined, status: "active", target: room.target, until: room.until,
             ...frame, offer, transfer: peer.transfer });
+          // Full snapshots may skip sequence numbers. Keep the first frame
+          // ordered, then overlap uploads while the receiver is painting.
+          if (push && peer.status === "active") {
+            const task = published.catch(() => {
+              if (!abort.signal.aborted) drop(peer, "ended");
+            }).finally(() => sending.delete(task));
+            sending.add(task);
+          } else await published;
           if (peer.status !== "active") {
             peer.status = "active";
             log("访客已连接");
             report();
           }
         }
+        if (push) { await delay(changed ? Math.max(1, 32 - (Date.now() - sentAt)) : 8); continue; }
         await delay(sharing ? (changed ? Math.max(0, 65 - (Date.now() - sentAt)) : 65) : 120);
       }
     } catch (error) {

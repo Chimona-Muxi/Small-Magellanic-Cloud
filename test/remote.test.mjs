@@ -296,6 +296,12 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   assert.equal(await admin.evaluate(() => window.testTrack.readyState), "ended");
   await mobile.waitForSelector("#choices:visible");
   // Run the Mac host bridge with generated pixels and a mock native message sink.
+  const httpOnly = Boolean(process.env.SMC_HTTP_ONLY);
+  if (httpOnly) {
+    await admin.evaluate(() => { window.WebSocket = undefined; });
+    await mobile.addInitScript(() => { window.WebSocket = undefined; });
+    await mobile.evaluate(() => { window.WebSocket = undefined; });
+  }
   const macBridge = await readFile("mac/Host.js", "utf8");
   const modules = await Promise.all(["channel", "live", "host"].map(name => readFile("public/remote/" + name + ".mjs", "utf8")));
   await admin.evaluate(() => {
@@ -320,7 +326,7 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await mobile.waitForSelector("#viewer.streaming", { timeout: 15000 });
   assert.equal(await mobile.textContent("#domain"), "Mac");
   await admin.waitForFunction(() => macEvents.some(e => e.state === "video" && e.info.startsWith("WebRTC")));
-  assert.ok(await admin.evaluate(() => macEvents.some(e => e.state === "video" && e.info.includes("截图传输"))));
+  assert.ok(await admin.evaluate(() => macEvents.some(e => e.state === "video" && /截图传输|加密长连接/.test(e.info))));
   await mobile.locator("#screen").hover();
   const arrow = await mobile.locator(".guest-pointer.visible").boundingBox();
   const area = await mobile.locator("#screen").boundingBox();
@@ -338,6 +344,58 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await admin.waitForFunction(() => macEvents.some(e => e.status === "pending"));
   await admin.evaluate(() => macRoom.decide("interact", macEvents.find(e => e.status === "pending").request));
   await mobile.waitForSelector("#screen:visible");
+  await admin.waitForFunction(label => macEvents.some(e => e.state === "video" && e.info.includes(label)),
+    httpOnly ? "截图传输" : "加密长连接");
+  // Count distinct decoded markers on animation ticks, not sent packets.
+  await admin.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 2560;
+    c.height = 1600;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#202124";
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.font = "26px system-ui";
+    ctx.fillStyle = "white";
+    for (let y = 80; y < c.height; y += 42) ctx.fillText("Small Magellanic Cloud   ·   共享窗口画面测试   0123456789", 90, y);
+    window.samples = Array.from({ length: 24 }, (_, i) => {
+      ctx.fillStyle = "rgb(" + (i * 37 % 256) + ",0,0)";
+      ctx.fillRect(0, 0, c.width, 40);
+      return c.toDataURL("image/jpeg", .91).split(",")[1];
+    });
+  });
+  await mobile.evaluate(() => {
+    const screen = document.querySelector("#screen");
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    const frames = window.sampleFrames = [];
+    function sample() {
+      if (screen.complete && screen.naturalWidth > 1440) {
+        ctx.drawImage(screen, 0, 0, 32, 32, 0, 0, 1, 1);
+        const marker = ctx.getImageData(0, 0, 1, 1).data[0];
+        if (marker !== frames.at(-1)?.marker) frames.push({ marker, width: screen.naturalWidth, time: performance.now() });
+      }
+      if (window.sampleFrames) requestAnimationFrame(sample);
+    }
+    requestAnimationFrame(sample);
+  });
+  const produced = await admin.evaluate(async () => {
+    let i = 0;
+    const start = performance.now();
+    while (performance.now() - start < 3200) {
+      await macRoom.draw(samples[i++ % samples.length]);
+      await new Promise(r => setTimeout(r, Math.max(0, start + i * 1000 / 30 - performance.now())));
+    }
+    window.samples = null;
+    return i;
+  });
+  const frames = await mobile.evaluate(() => {
+    const frames = window.sampleFrames;
+    window.sampleFrames = null;
+    return frames;
+  });
+  assert.ok(frames.length >= 10, "continuous encrypted snapshots must reach the viewer");
+  await mobile.waitForFunction(() => document.querySelector("#screen").naturalWidth === 2560);
+  t.diagnostic("Relay widths " + [...new Set(frames.map(f => f.width))].join(",") + ": " + frames.length + " distinct frames from " + produced +
+    ", " + ((frames.length - 1) * 1000 / (frames.at(-1).time - frames[0].time)).toFixed(1) + " FPS");
   await mobile.locator("#screen").tap();
   assert.equal(await mobile.isVisible(".guest-pointer"), true);
   await admin.waitForFunction(() => macEvents.some(e => e.event?.type === "click" &&

@@ -26,6 +26,7 @@ export function connect(api, name, key, { update, state, end }) {
   let cipher, joined = false, pending = 0;
   let queue = Promise.resolve();
   let events = [];
+  let painted;
   let timer;
 
   function close(reason) {
@@ -49,11 +50,18 @@ export function connect(api, name, key, { update, state, end }) {
 
   function send(message) {
     if (!cipher || signal.aborted) return;
+    // Frame receipts are cumulative. Never queue stale receipts ahead of input.
+    if (message.type === "painted" && pending) { painted = message; return; }
     if (pending >= 24) return close("overload");
     pending++;
     queue = queue.then(() => transmit(message)).catch(err => close(err.message)).finally(() => {
       pending--;
-      if (!pending && events.length) flush();
+      if (!pending && painted) {
+        const receipt = painted;
+        painted = null;
+        send(receipt);
+      }
+      if (events.length && pending <= 1) flush();
     });
   }
 

@@ -67,8 +67,81 @@ export async function channel(secret, id, nonce, host) {
 
 export const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+function socketTransport(origin, lifetime) {
+  const url = new URL("/api/remote/live", origin);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(url);
+  const calls = new Map();
+  let serial = 0, subscription, latest, closed = false;
+  function close() {
+    if (closed) return;
+    closed = true;
+    lifetime.removeEventListener("abort", close);
+    ws.close();
+    for (const done of [...calls.values()]) done(null);
+    latest = null;
+  }
+  lifetime.addEventListener("abort", close, { once: true });
+  const ready = new Promise(resolve => {
+    const timer = setTimeout(close, 2500);
+    ws.onopen = () => { clearTimeout(timer); resolve(); };
+    ws.onclose = () => { clearTimeout(timer); close(); resolve(); };
+    ws.onerror = close;
+  });
+  ws.onmessage = ({data}) => {
+    if (closed) return;
+    const msg = JSON.parse(data);
+    const done = calls.get(msg.n);
+    if (done) done(msg);
+    else if (msg.n === subscription && (msg.result?.seq || msg.error)) latest = msg;
+    if (msg.error) close();
+  };
+  return {
+    get active() { return !closed && ws.readyState === 1; },
+    async call(action, body, signal, timeout) {
+      await ready;
+      signal?.throwIfAborted();
+      if (!this.active || ws.bufferedAmount > 2450000) { close(); return null; }
+      const poll = action === "poll";
+      if (poll && latest) {
+        const packet = latest;
+        latest = null;
+        return packet;
+      }
+      const n = poll && subscription || ++serial;
+      return new Promise(resolve => {
+        const timer = setTimeout(close, timeout);
+        const abort = () => done(null);
+        function done(value) {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", abort);
+          calls.delete(n);
+          resolve(value);
+        }
+        calls.set(n, done);
+        signal?.addEventListener("abort", abort, {once:true});
+        if (poll && subscription) return;
+        if (poll) subscription = n;
+        try { ws.send(JSON.stringify({serial:n, action, body})); } catch { close(); }
+      });
+    }
+  };
+}
+
 export function transport(origin, request = fetch) {
-  return async (action, body = {}, { signal, timeout = 18000, keepalive = false } = {}) => {
+  // One socket per session, never shared across visitors or room restarts.
+  const sockets = new WeakMap();
+  async function api(action, body = {}, { signal, timeout = 18000, keepalive = false, lifetime = signal } = {}) {
+    if (lifetime && !lifetime.aborted && globalThis.WebSocket && globalThis.location?.origin === origin &&
+        ["poll","publish","send","sync"].includes(action)) {
+      if (!sockets.has(lifetime)) {
+        try { sockets.set(lifetime, socketTransport(origin, lifetime)); }
+        catch { sockets.set(lifetime, null); }
+      }
+      const reply = await sockets.get(lifetime)?.call(action, body, signal, timeout);
+      if (reply?.error) throw Error(reply.error);
+      if (reply) return reply.result;
+    }
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal?.throwIfAborted();
@@ -93,7 +166,9 @@ export function transport(origin, request = fetch) {
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
     }
-  };
+  }
+  api.live = signal => Boolean(sockets.get(signal)?.active);
+  return api;
 }
 
 // Retries resend the same encrypted command and sequence number. A lost
