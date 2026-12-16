@@ -51,7 +51,10 @@ export function connect(api, name, key, { update, state, end }) {
     if (!cipher || signal.aborted) return;
     if (pending >= 24) return close("overload");
     pending++;
-    queue = queue.then(() => transmit(message)).catch(err => close(err.message)).finally(() => pending--);
+    queue = queue.then(() => transmit(message)).catch(err => close(err.message)).finally(() => {
+      pending--;
+      if (!pending && events.length) flush();
+    });
   }
 
   function flush() {
@@ -62,13 +65,16 @@ export function connect(api, name, key, { update, state, end }) {
 
   function input(event) {
     if (signal.aborted) return;
-    if (event.type === "text" && event.text.length > 1) {
-      flush();
-      return send({ events: [event] });
+    // Only the latest position matters while an encrypted POST is in flight.
+    if (events.at(-1)?.type === "move") events.pop();
+    if (event.type === "wheel" && events.at(-1)?.type === "wheel") {
+      event = { ...event, delta: Math.max(-1200, Math.min(1200, events.pop().delta + event.delta)) };
     }
     events.push(event);
-    if (events.length === 32) flush();
-    else timer ??= setTimeout(flush, 35);
+    if (events.length >= 32) return flush();
+    if (pending) return;
+    if (event.type === "click" || event.type === "wheel" || (event.type === "text" && event.text.length > 1)) return flush();
+    timer ??= setTimeout(flush, event.type === "move" ? 65 : 25);
   }
 
   async function run() {

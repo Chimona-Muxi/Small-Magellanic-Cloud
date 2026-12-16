@@ -278,6 +278,16 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await visit(await issue(true));
   await admin.click('[data-action="interact"]');
   await mobile.waitForSelector("#viewer.streaming", { timeout: 15000 });
+  const videoBox = await mobile.locator("#viewer video").boundingBox();
+  const x = videoBox.x + videoBox.width * .25, y = videoBox.y + videoBox.height * .5;
+  await mobile.mouse.move(x, y);
+  await admin.waitForFunction(() => window.received.some(e => e.type === "move" && e.serial), null, { timeout: 3000 });
+  const clickStart = Date.now();
+  await mobile.mouse.click(x, y);
+  await admin.waitForFunction(() => window.received.some(e => e.type === "click"), null, { timeout: 3000 });
+  console.log("WebRTC mouse click to host (ms)", Date.now() - clickStart);
+  const click = await admin.evaluate(() => window.received.find(e => e.type === "click"));
+  assert.ok(Math.abs(click.x - 275) < 5 && Math.abs(click.y - 375) < 5 && click.serial);
   await mobile.fill("#text", "测试授权");
   await mobile.click("#compose button");
   await admin.waitForFunction(() => window.received.some(e => e.text === "测试授权"));

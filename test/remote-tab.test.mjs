@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { launchBrowser } from "../scripts/remote/browser.mjs";
 
-test("opt-in tab limits input to the composer, ignores other targets and can disconnect", {
+test("opt-in tab supports pointer and composer input, ignores unrelated targets and can disconnect", {
   skip: !process.env.SMC_BROWSER_TEST
 }, async t => {
   const browser = await launchBrowser();
@@ -11,7 +11,7 @@ test("opt-in tab limits input to the composer, ignores other targets and can dis
   const page = await browser.newPage();
   // Fulfilled entirely in memory. No account, cookies or actual ChatGPT calls.
   await page.route("**/*", route => route.fulfill({ contentType: "text/html", body:
-    '<div id="prompt-textarea" contenteditable="true"></div><button data-testid="send-button">Send</button><button id="other">Other</button>' }));
+    '<main><div id="prompt-textarea" contenteditable="true"></div><button data-testid="send-button">Send</button><button aria-expanded="false" id="toggle">Expand</button><article data-testid="conversation-turn-1"><button id="action">Action</button><button data-testid="delete" id="delete">Delete</button></article></main><button id="other">Other</button>' }));
   await page.goto("https://chatgpt.com/");
   await page.evaluate(() => {
     window.chrome = window.chrome || {};
@@ -32,10 +32,21 @@ test("opt-in tab limits input to the composer, ignores other targets and can dis
     window.receive({ handle: "stale", type: "smc-input", event: { type: "text", text: "forbidden" } });
     send({ type: "text", text: "你好" });
     send({ type: "key", key: "Enter" });
+    const toggle = document.querySelector("#toggle");
+    const box = toggle.getBoundingClientRect();
+    const point = { x: (box.x + 5) * 1100 / innerWidth, y: (box.y + 5) * 750 / innerHeight };
+    for (const type of ["pointerenter", "mousemove", "pointerdown", "pointerup"])
+      toggle.addEventListener(type, e => window.clicks.push(e.type));
+    send({ type: "move", ...point });
+    send({ type: "click", ...point });
+    for (const id of ["action", "delete"]) {
+      const pos = document.getElementById(id).getBoundingClientRect();
+      send({ type: "click", x: (pos.x + 4) * 1100 / innerWidth, y: (pos.y + 4) * 750 / innerHeight });
+    }
     const rect = document.querySelector("#other").getBoundingClientRect();
     send({ type: "click", x: (rect.x + 5) * 1100 / innerWidth, y: (rect.y + 5) * 750 / innerHeight });
     window.stopSMC();
     return [document.querySelector("#prompt-textarea").textContent, window.clicks, window.receive];
   });
-  assert.deepEqual(result, ["你好", ["Send"], null]);
+  assert.deepEqual(result, ["你好", ["Send", "pointerenter", "mousemove", "mousemove", "pointerdown", "pointerup", "Expand", "Action"], null]);
 });

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Small Magellanic Cloud · ChatGPT 协作",
-  "version": "1.0.0",
-  "description": "在选定的 ChatGPT 标签页上点击扩展，允许房主批准输入、发送和滚动。再次点击关闭。",
+  "version": "1.1.0",
+  "description": "在选定的 ChatGPT 标签页上点击扩展，允许房主批准鼠标互动、滚动、输入和发送。再次点击关闭。",
   "permissions": ["activeTab", "scripting", "storage"],
   "action": { "default_title": "开启或关闭当前 ChatGPT 标签页协作" },
   "background": { "service_worker": "worker.js" },

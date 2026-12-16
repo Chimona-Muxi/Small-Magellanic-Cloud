@@ -123,7 +123,7 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
         const offer = peer.video?.offer;
         const changed = frame.image !== last || frame.domain !== lastDomain || offer !== offered;
         if (changed) still = 0;
-        const refine = fast && !changed && ++still === 5;
+        const refine = fast && !changed && ++still === 16;
         if (changed || refine) {
           last = frame.image;
           lastDomain = frame.domain;
@@ -140,7 +140,7 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
             report();
           }
         }
-        await delay(sharing ? 100 : 120);
+        await delay(sharing ? (changed ? Math.max(0, 65 - (Date.now() - sentAt)) : 65) : 120);
       }
     } catch (error) {
       if (!abort.signal.aborted) drop(peer, error.message === "network" ? "ended" : "failed");

@@ -38,7 +38,11 @@ export function createViewer(root, send, tr, painted) {
   const text = root.querySelector("#text");
   let domain = "";
   let enabled = false;
-  let gesture;
+  let gesture, interactiveTab = false, pointerTimer, latest;
+  function cancelMove() {
+    clearTimeout(pointerTimer);
+    pointerTimer = latest = null;
+  }
   let scroll;
   let timer;
   let composing = false;
@@ -69,10 +73,11 @@ export function createViewer(root, send, tr, painted) {
 
   function move(event, delta) {
     scroll = { type: "wheel", ...point(event), delta: (scroll?.delta || 0) + delta };
-    if (!timer) timer = setTimeout(flushScroll, 55);
+    if (!timer) timer = setTimeout(flushScroll, 20);
   }
 
   function click(event) {
+    cancelMove();
     flushScroll();
     screen.focus({ preventScroll: true });
     send({ type: "click", ...point(event) });
@@ -97,6 +102,13 @@ export function createViewer(root, send, tr, painted) {
     gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
   });
   screen.addEventListener("pointermove", event => {
+    if (enabled && interactiveTab && event.pointerType === "mouse" && !event.buttons) {
+      latest = point(event);
+      pointerTimer ??= setTimeout(() => {
+        pointerTimer = null;
+        send({ type: "move", ...latest });
+      }, 24);
+    }
     if (!gesture || gesture.id !== event.pointerId || gesture.moved && event.pointerType === "mouse") return;
     const distance = gesture.y - event.clientY;
     if (!gesture.moved && Math.hypot(distance, gesture.x - event.clientX) < 6) return;
@@ -110,6 +122,7 @@ export function createViewer(root, send, tr, painted) {
     gesture = null;
     if (tap && !event.metaKey && !event.ctrlKey && !event.altKey) click(event);
   });
+  screen.addEventListener("pointerleave", () => { cancelMove(); gesture = null; });
   screen.addEventListener("pointercancel", () => { gesture = null; });
 
   // Only the focused image forwards physical key presses. Tab and all
@@ -146,7 +159,8 @@ export function createViewer(root, send, tr, painted) {
     pixels.textContent = "";
     form.hidden = true;
     root.style.removeProperty("--aspect");
-    enabled = composing = false;
+    cancelMove();
+    enabled = composing = interactiveTab = false;
     gesture = null;
     flushScroll();
     screen.blur();
@@ -166,6 +180,7 @@ export function createViewer(root, send, tr, painted) {
       form.hidden = watching;
       refresh();
     }
+    interactiveTab = data.target === "Share" && domain === "chatgpt.com";
     frameId = data.frameId;
     screen.src = (data.format === "png" ? "data:image/png;base64," : "data:image/jpeg;base64,") + data.image;
   }

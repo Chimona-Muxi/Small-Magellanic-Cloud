@@ -39,15 +39,30 @@ export function broadcast(stream, signal, turn, input) {
   (async () => {
     if (input) {
       const control = pc.createDataChannel("composer", { ordered: true });
-      control.onmessage = ({ data }) => {
+      const moves = pc.createDataChannel("pointer", { ordered: false, maxRetransmits: 0 });
+      let last = 0;
+      control.onmessage = moves.onmessage = ({ data, target }) => {
         if (signal.aborted || typeof data !== "string" || data.length > 26000) return;
-        try { input(JSON.parse(data)); } catch { /* Drop malformed input. */ }
+        try {
+          const event = JSON.parse(data);
+          if (target === moves && event.type !== "move") return;
+          if (Number.isSafeInteger(event.serial)) {
+            if (event.type === "move" && event.serial <= last) return;
+            last = Math.max(last, event.serial);
+          }
+          input(event);
+        } catch { /* Drop malformed input. */ }
       };
     }
     const [track] = stream.getVideoTracks();
-    pc.addTransceiver(track, { direction: "sendonly", streams: [stream] });
+    const { sender } = pc.addTransceiver(track, { direction: "sendonly", streams: [stream] });
     const sdp = await describe(pc, await pc.createOffer());
     if (!signal.aborted) offer = sdp;
+    try {
+      const parameters = sender.getParameters();
+      parameters.degradationPreference = "maintain-framerate";
+      await sender.setParameters(parameters);
+    } catch { /* Optional encoder preference. */ }
   })().catch(close);
   return {
     get offer() { return offer; },
@@ -68,12 +83,12 @@ export function receiveVideo(root, send) {
   video.autoplay = video.muted = video.playsInline = true;
   video.hidden = true;
   root.querySelector(".picture").prepend(video);
-  let pc, attempted = false, timeout, control;
+  let pc, attempted = false, timeout, control, moves, serial = 0;
   function close() {
     clearTimeout(timeout);
     const old = pc;
     pc = null;
-    control = null;
+    control = moves = null;
     old?.close();
     video.srcObject = null;
     video.hidden = true;
@@ -95,10 +110,15 @@ export function receiveVideo(root, send) {
         if (["disconnected", "failed"].includes(current.connectionState)) fallback();
       };
       current.ondatachannel = ({ channel }) => {
-        if (pc === current && channel.label === "composer") control = channel;
+        if (pc !== current) return;
+        if (channel.label === "composer") control = channel;
+        if (channel.label === "pointer") moves = channel;
       };
       current.ontrack = event => {
         if (current !== pc || event.track.kind !== "video") return;
+        try {
+          if ("jitterBufferTarget" in event.receiver) event.receiver.jitterBufferTarget = 0;
+        } catch { /* Browser uses its own playout delay. */ }
         video.srcObject = new MediaStream([event.track]);
         event.track.onended = fallback;
         video.onplaying = () => {
@@ -122,7 +142,9 @@ export function receiveVideo(root, send) {
   }
   function input(event) {
     if (control?.readyState !== "open" || video.hidden) return false;
-    try { control.send(JSON.stringify(event)); return true; }
+    const channel = event.type === "move" ? moves : control;
+    if (channel === moves && (moves?.readyState !== "open" || moves.bufferedAmount > 512)) return true;
+    try { channel.send(JSON.stringify({ ...event, serial: ++serial })); return true; }
     catch { return false; }
   }
   return { start, input, reset() { close(); attempted = false; } };
