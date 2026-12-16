@@ -1,7 +1,9 @@
 import AppKit
 import WebKit
 let app = NSApplication.shared
-let web = WKWebView()
+let config = WKWebViewConfiguration()
+config.preferences.inactiveSchedulingPolicy = .none
+let web = WKWebView(frame: .zero, configuration: config)
 let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 520),
                      styleMask: [.titled, .resizable], backing: .buffered, defer: false)
 let preview = SharePreview()
@@ -35,26 +37,86 @@ let rect = CGRect(x: -1800, y: 200, width: 1800, height: 1200)
 precondition(position(550, 375, in: rect) == CGPoint(x: -900, y: 800))
 precondition(position(.nan, 0, in: rect) == nil && position(1100, 20, in: rect) == nil)
 let script = try String(contentsOfFile: "mac/build/SMC Share.app/Contents/Resources/Host.js", encoding: .utf8)
-final class Check: NSObject, WKNavigationDelegate {
+    .replacingOccurrences(of: "const iceServers = [{ urls: \"stun:stun.cloudflare.com:3478\" }];", with: "const iceServers = [];")
+    .replacingOccurrences(of: "globalThis.macRoom = {", with: "globalThis.loop = {broadcast, describe, canvas}; globalThis.macRoom = {")
+final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    var delivered = false
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let action = message.body as? [String: Any], action["type"] as? String == "click",
+              let x = action["x"] as? Double, let y = action["y"] as? Double else { return }
+        delivered = position(x, y, in: rect) == CGPoint(x: -900, y: 800)
+    }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         webView.callAsyncJavaScript(script + """
         const c = document.createElement("canvas");
-        c.getContext("2d").fillRect(0,0,100,100);
+        c.width = 1920; c.height = 1080;
+        const ctx = c.getContext("2d");
+        ctx.fillRect(0,0,100,100);
         await macRoom.draw(c.toDataURL('image/jpeg').split(',')[1]);
-        const stream = c.captureStream(30);
-        const pc = new RTCPeerConnection();
-        pc.addTransceiver(stream.getVideoTracks()[0], {direction:"sendonly", streams:[stream]});
-        pc.createDataChannel("pointer",{ordered:false,maxRetransmits:0});
-        const offer = await pc.createOffer();
-        pc.close();
-        return offer.sdp.includes("m=video") && typeof crypto.subtle === "object";
+        const stream = loop.canvas.captureStream(30);
+        const peer = new RTCPeerConnection();
+        const stop = new AbortController();
+        let clicked = false;
+        const sender = loop.broadcast(stream, stop.signal, null, e => {
+          window.webkit.messageHandlers.room.postMessage(e);
+          clicked = e.type === "click";
+        }, () => {});
+        const video = document.createElement("video");
+        video.muted = true;
+        document.body.append(video);
+        peer.ontrack = e => { video.srcObject = e.streams[0]; video.play(); };
+        peer.ondatachannel = e => {
+          if (e.channel.label !== "composer") return;
+          const send = () => e.channel.send(JSON.stringify({type:"click",x:550,y:375}));
+          if (e.channel.readyState === "open") send(); else e.channel.onopen = send;
+        };
+        const samples = Array.from({length: 12}, (_,i) => {
+          ctx.fillStyle = "hsl(" + i*30 + ",90%,50%)";
+          ctx.fillRect(0,0,200,200);
+          return c.toDataURL("image/jpeg").split(",")[1];
+        });
+        let drawn = 0, index = 0;
+        const timer = setInterval(() => {
+          macRoom.draw(samples[index++ % samples.length]).then(()=>drawn++);
+        },16);
+        const wait = ms => new Promise(r=>setTimeout(r,ms));
+        for(let n=0; n<40 && !sender.offer; n++) await wait(100);
+        await peer.setRemoteDescription({type:"offer",sdp:sender.offer});
+        await sender.receive({type:"answer",sdp:await loop.describe(peer,await peer.createAnswer())});
+        for(let n=0; n<60 && (!clicked || !video.videoWidth); n++) await wait(100);
+        await sender.receive({type:"playing"});
+        async function count() {
+          let frames = 0;
+          (await peer.getStats()).forEach(s => { if (s.type==="inbound-rtp") frames += s.framesDecoded || 0; });
+          return frames;
+        }
+        const baseline = await count();
+        const start = performance.now();
+        drawn = 0;
+        await wait(4000);
+        const frames = await count() - baseline;
+        const ok = clicked && video.videoWidth>0 && sender.live && frames > 1;
+        const result = { clicked, width:video.videoWidth, height:video.videoHeight, frames, drawn,
+          state:peer.connectionState, fps:Math.round(1000*frames/(performance.now()-start)) };
+        clearInterval(timer);
+        stop.abort(); peer.close();
+        stream.getTracks().forEach(t=>t.stop());
+        if (!ok) throw Error(JSON.stringify(result));
+        return JSON.stringify(result);
         """, arguments: ["epoch":"test"], in: nil, in: .world(name: "SMCShare")) { result in
             print(result)
-            exit((try? result.get() as? Bool) == true ? 0 : 1)
+            exit((try? result.get() as? String) != nil && self.delivered ? 0 : 1)
         }
     }
 }
 let check = Check()
+web.configuration.userContentController.add(check, contentWorld: .world(name: "SMCShare"), name: "room")
+// Keep the sending WebView behind an opaque preview as in the host.
+panel.contentView = web
+let cover = SharePreview(frame: web.bounds)
+cover.autoresizingMask = [.width, .height]
+web.addSubview(cover)
+panel.orderFront(nil)
 web.navigationDelegate = check
 web.loadHTMLString("<!doctype html><title>SMC</title>", baseURL: URL(string: "https://localhost/"))
 DispatchQueue.main.asyncAfter(deadline: .now()+20) { exit(2) }

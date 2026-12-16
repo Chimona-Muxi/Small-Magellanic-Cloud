@@ -32,7 +32,7 @@ private func matches(_ window: AXUIElement, rect: CGRect) -> Bool {
 // A visitor never selects a PID, supplies a shortcut, or changes the focused window.
 enum InputResult: String {
     case delivered = "已提交操作"
-    case permission = "请在辅助功能中重新授权 SMC Share"
+    case permission = "系统未授权当前版本 · 请检查设备控制和数据访问"
     case background = "已暂停 · 请将共享 App 切到前台"
     case window = "已暂停 · 请选回共享窗口并取消最小化"
     case resized = "共享窗口尺寸改变 · 请恢复原尺寸或重新开房"
@@ -42,6 +42,19 @@ enum InputResult: String {
     case field = "请点击可编辑的普通文本框"
     case unsupported = "此控件不接受该操作"
     case edge = "指针位于窗口边缘或标题栏"
+}
+
+// Web views may expose AXParent but omit AXWindow on leaf nodes.
+private func belongsToWindow(_ node: AXUIElement, _ window: AXUIElement) -> Bool {
+    var current = node
+    for _ in 0..<12 {
+        if CFEqual(current, window) { return true }
+        if attribute(current, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole { return false }
+        if let owner = element(current, kAXWindowAttribute) { return CFEqual(owner, window) }
+        guard let parent = element(current, kAXParentAttribute) else { return false }
+        current = parent
+    }
+    return false
 }
 
 struct WindowInput {
@@ -66,6 +79,7 @@ struct WindowInput {
         guard let windows = attribute(ax, kAXWindowsAttribute) as? [AXUIElement] else { return }
         let matching = windows.filter { matches($0, rect: rect) }
         guard matching.count == 1 else { return }
+        NSApp.yieldActivation(to: app)
         app.activate(options: [])
         AXUIElementPerformAction(matching[0], kAXRaiseAction as CFString)
     }
@@ -98,7 +112,7 @@ struct WindowInput {
 
         if type == "text" || type == "key" {
             guard let field = element(app, kAXFocusedUIElementAttribute),
-                  let parent = element(field, kAXWindowAttribute), CFEqual(parent, focused),
+                  belongsToWindow(field, focused),
                   let role = attribute(field, kAXRoleAttribute) as? String,
                   [kAXTextAreaRole, kAXTextFieldRole].contains(role),
                   attribute(field, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else { return .field }
@@ -118,8 +132,10 @@ struct WindowInput {
               let point = position(x, y, in: rect), point.y > rect.minY + 32 else { return .edge }
         var target: AXUIElement?
         guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &target) == .success,
-              let hit = target, CFEqual(hit, focused) || element(hit, kAXWindowAttribute).map({ CFEqual($0, focused) }) == true,
+              let hit = target, belongsToWindow(hit, focused),
               attribute(hit, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else { return .covered }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              selectedBounds() == rect else { return .background }
         if type == "click", let role = attribute(hit, kAXRoleAttribute) as? String,
            [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole].contains(role) {
             // Do not retry a timed-out action as a second click.
@@ -140,6 +156,8 @@ struct WindowInput {
         for kind in kinds {
             guard let mouse = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point, mouseButton: .left) else { return .unsupported }
             mouse.flags = []
+            mouse.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(id))
+            mouse.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(id))
             mouse.setIntegerValueField(.mouseEventClickState, value: type == "click" ? 1 : 0)
             mouse.postToPid(pid)
         }

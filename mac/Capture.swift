@@ -8,8 +8,8 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     // Accessed only on queue. While WebKit decodes, retain the newest
     // complete frame so a final click or scroll cannot leave the view stale.
     private var busy = false
-    private var pending: CVPixelBuffer?
-    var send: ((Data, @escaping () -> Void) -> Void)?
+    private var pending: (Data, String)?
+    var send: ((Data, String, @escaping () -> Void) -> Void)?
     var ended: (() -> Void)?
     var stream: SCStream?
 
@@ -40,28 +40,25 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let status = attachments.first?[.status] as? Int, status == SCFrameStatus.complete.rawValue,
               let buffer = sample.imageBuffer else { return }
-        if busy {
-            pending = buffer
-            return
-        }
-        encode(buffer)
-    }
-    private func encode(_ buffer: CVPixelBuffer) {
-        busy = true
         let image = CIImage(cvPixelBuffer: buffer)
         let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
         guard let data = context.jpegRepresentation(of: image, colorSpace: CGColorSpaceCreateDeviceRGB(), options: [quality: 0.91]) else {
-            busy = false
             return
         }
+        // Encode in parallel with WebKit, retaining at most one waiting frame.
+        let frame = (data, data.base64EncodedString())
+        if busy { pending = frame } else { deliver(frame) }
+    }
+    private func deliver(_ frame: (Data, String)) {
+        busy = true
         DispatchQueue.main.async { [self] in
             guard let send else { return }
-            send(data) {
+            send(frame.0, frame.1) {
                 self.queue.async {
                     self.busy = false
                     if let latest = self.pending {
                         self.pending = nil
-                        self.encode(latest)
+                        self.deliver(latest)
                     }
                 }
             }

@@ -26,6 +26,11 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
     var lastMove = 0.0
     var lastPreview = 0.0
     var feedbackUntil = 0.0
+    var activity: NSObjectProtocol?
+    var reconnecting = false
+    var lastAction = "尚未收到点击或键盘操作"
+    var video = "等待视频连接"
+    var permissionTimer: Timer?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         window.title = "Small Magellanic Cloud · 窗口共享"
@@ -37,8 +42,8 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         let content = window.contentView!
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, contentWorld: world, name: "room")
+        config.preferences.inactiveSchedulingPolicy = .none
         web = WKWebView(frame: .zero, configuration: config)
-        web.configuration.preferences.inactiveSchedulingPolicy = .none
         web.navigationDelegate = self
         preview.install(in: content, web: web, status: status, bar: bar)
         let main = NSMenu()
@@ -135,15 +140,20 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         buttons([("停止共享", #selector(stop))])
         let source = Capture()
         capture = source
+        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "实时窗口共享")
+        status.toolTip = nil
+        reconnecting = false
+        lastAction = "尚未收到点击或键盘操作"
+        video = "等待视频连接"
         source.ended = { [weak self] in if self?.session == epoch { self?.finish("窗口共享已结束") } }
-        source.send = { [weak self] data, done in
+        source.send = { [weak self] data, encoded, done in
             guard let self, self.session == epoch else { return done() }
             let now = ProcessInfo.processInfo.systemUptime
             if !self.started || now - self.lastPreview >= 0.1 {
                 self.lastPreview = now
                 self.preview.image = NSImage(data: data)
             }
-            self.web.callAsyncJavaScript("await macRoom.draw(image)", arguments: ["image": data.base64EncodedString()], in: nil, in: world) { result in
+            self.web.callAsyncJavaScript("await macRoom.draw(image)", arguments: ["image": encoded], in: nil, in: world) { result in
                 done()
                 guard self.session == epoch else { return }
                 if case .failure = result { return self.finish("画面转换失败") }
@@ -191,8 +201,13 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         case "room":
             invitation = body["invite"] as? String ?? ""
             let mode = body["status"] as? String
+            if pending != request || mode != "pending" { permissionTimer?.invalidate() }
             pending = mode == "pending" ? request : ""
             if approved != request { approved = "" }
+            if mode == "idle" {
+                menu.button?.title = "■ 停止共享"
+                menu.button?.toolTip = nil
+            }
             if !pending.isEmpty {
                 status.stringValue = "访客申请加入 · 允许操作会开放当前窗口的点击和文字输入"
                 buttons([("仅观看", #selector(watch)), ("允许操作", #selector(allow)), ("拒绝", #selector(deny)), ("停止共享", #selector(stop))])
@@ -204,7 +219,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
                 buttons([("复制邀请", #selector(copyInvite)), ("停止共享", #selector(stop))])
             }
         case "input":
-            guard !approved.isEmpty, approved == request, Date() < expires,
+            guard !reconnecting, !approved.isEmpty, approved == request, Date() < expires,
                   let event = body["event"] as? [String: Any] else { return }
             let now = ProcessInfo.processInfo.systemUptime
             let moving = event["type"] as? String == "move"
@@ -213,15 +228,28 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
                 lastMove = now
             }
             let result = destination?.apply(event) ?? .window
-            if !moving { feedbackUntil = now + 2 }
+            if !moving {
+                feedbackUntil = now + 5
+                lastAction = (event["type"] as? String == "click" ? "点击" : "输入") + " · " + result.rawValue
+                menu.button?.title = result == .delivered ? "■ 停止共享" : "操作暂停 · ■ 停止共享"
+                menu.button?.toolTip = lastAction
+            }
             if !moving || now >= feedbackUntil {
                 status.stringValue = result == .delivered && moving ? "共享中 · 允许操作" : result.rawValue
             }
         case "video":
             guard let info = body["info"] as? String else { return }
+            video = info
             window.title = "SMC Share · " + info
-        case "online": break
-        case "reconnecting": approved = ""; finish("网络中断，已停止共享")
+        case "online":
+            if reconnecting {
+                reconnecting = false
+                status.stringValue = approved.isEmpty ? "网络已恢复" : "网络已恢复 · 请保持共享窗口在前台"
+            }
+        case "reconnecting":
+            reconnecting = true
+            status.stringValue = "正在重连 · 操作已暂停"
+        case "restart", "offline": finish("网络中断")
         default: finish("房间已关闭")
         }
     }
@@ -234,10 +262,20 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         status.stringValue = "已复制邀请 · 仅发给可信访客"
     }
     @objc func allow() {
+        guard !pending.isEmpty, !reconnecting else { return }
+        permissionTimer?.invalidate()
         guard AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) else {
-            status.stringValue = "请在系统设置 → 隐私与安全性 → 辅助功能中授权，再点允许操作"
+            status.stringValue = "请在设备控制和数据访问中授权当前版本 · 已开启时请移除旧条目再添加"
+            permissionTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+                guard let self, !self.pending.isEmpty else { timer.invalidate(); return }
+                if AXIsProcessTrusted() {
+                    timer.invalidate()
+                    self.status.stringValue = "权限已生效 · 请再点一次允许操作"
+                }
+            }
             return
         }
+        lastAction = "尚未收到点击或键盘操作"
         decide("interact")
         destination?.bringForward()
     }
@@ -245,6 +283,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
     @objc func deny() { decide("deny") }
     func decide(_ type: String) {
         guard !pending.isEmpty else { return }
+        permissionTimer?.invalidate()
         let request = pending
         pending = ""
         approved = type == "interact" ? request : ""
@@ -256,6 +295,9 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
     }
     @objc func stop() { finish("共享已停止") }
     func finish(_ text: String) {
+        permissionTimer?.invalidate()
+        if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
+        let summary = started ? " · " + video + " · " + lastAction : ""
         session = UUID()
         approved = ""; pending = ""; invitation = ""
         picking = false; started = false
@@ -271,7 +313,9 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         preview.image = nil
         preview.isHidden = true
         menu.button?.title = "SMC"
-        status.stringValue = text
+        menu.button?.toolTip = nil
+        status.stringValue = text + summary
+        status.toolTip = text + summary
         buttons([("选择窗口", #selector(choose)), ("重新连接", #selector(reload))])
     }
     func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }

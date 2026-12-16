@@ -10,7 +10,7 @@ function snapshot(fast) {
   // as soon as the window settles, even if the source has stopped emitting.
   if (!fast && latest.length <= 1800000) return latest;
   if (fast && cacheSource === latest) return cacheImage;
-  let factor = fast ? Math.min(1, 1600 / Math.max(canvas.width, canvas.height)) : 1;
+  let factor = fast ? Math.min(1, 1920 / Math.max(canvas.width, canvas.height)) : 1;
   for (const quality of fast ? [.82, .74, .68, .64] : [.94, .87, .8, .72]) {
     still.width = Math.max(1, Math.round(canvas.width * factor));
     still.height = Math.max(1, Math.round(canvas.height * factor));
@@ -18,7 +18,7 @@ function snapshot(fast) {
     paint.imageSmoothingQuality = "high";
     paint.drawImage(canvas, 0, 0, still.width, still.height);
     const encoded = still.toDataURL("image/jpeg", quality).split(",")[1];
-    if (encoded.length <= (fast ? 260000 : 1800000)) {
+    if (encoded.length <= (fast ? 420000 : 1800000)) {
       if (fast) { cacheSource = latest; cacheImage = encoded; }
       return encoded;
     }
@@ -43,7 +43,9 @@ async function start() {
   if (!latest || host || closed) throw Error("unavailable");
   try { media = canvas.captureStream(30); } catch { /* Snapshot fallback */ }
   const track = media?.getVideoTracks()[0];
-  if (track) track.contentHint = "detail";
+  if (track) {
+    try { track.contentHint = "detail"; } catch { /* Optional on WebKit. */ }
+  }
   host = await startHost({
     api: transport(location.origin), targets: ["Share"],
     state(status) { notify({ state: status }); },
@@ -58,7 +60,11 @@ async function start() {
     async open(_, signal, control) {
       const request = currentRequest;
       // Refresh a static canvas for receivers which attach after the first frame.
-      const timer = setInterval(() => ctx.drawImage(canvas, 0, 0), 500);
+      const timer = setInterval(() => {
+        if (performance.now() - lastChange < 150) return;
+        ctx.drawImage(canvas, 0, 0);
+        media?.getVideoTracks()[0]?.requestFrame?.();
+      }, 200);
       signal.addEventListener("abort", () => clearInterval(timer), { once: true });
       let live = false, lastInfo = "";
       function report(info) {

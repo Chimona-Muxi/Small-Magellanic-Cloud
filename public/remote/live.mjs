@@ -27,9 +27,10 @@ export function broadcast(stream, signal, turn, input, videoStatus) {
   let pc;
   try { pc = connection(turn); } catch { return; }
   let offer, answered = false, playing = false;
-  let statsTimer;
+  let statsTimer, disconnectTimer;
   function close() {
     clearInterval(statsTimer);
+    clearTimeout(disconnectTimer);
     if (!signal.aborted) videoStatus?.(null);
     offer = undefined;
     playing = false;
@@ -37,7 +38,9 @@ export function broadcast(stream, signal, turn, input, videoStatus) {
   }
   signal.addEventListener("abort", close, { once: true });
   pc.onconnectionstatechange = () => {
-    if (["disconnected", "failed"].includes(pc.connectionState)) close();
+    clearTimeout(disconnectTimer);
+    if (pc.connectionState === "failed") close();
+    if (pc.connectionState === "disconnected") disconnectTimer = setTimeout(close, 4000);
   };
   (async () => {
     if (input) {
@@ -63,7 +66,12 @@ export function broadcast(stream, signal, turn, input, videoStatus) {
     if (!signal.aborted) offer = sdp;
     try {
       const parameters = sender.getParameters();
-      parameters.degradationPreference = videoStatus ? "balanced" : "maintain-framerate";
+      parameters.degradationPreference = videoStatus ? "maintain-resolution" : "maintain-framerate";
+      if (videoStatus && parameters.encodings?.length === 1) {
+        parameters.encodings[0].maxBitrate = 16000000;
+        parameters.encodings[0].maxFramerate = 30;
+        parameters.encodings[0].scaleResolutionDownBy = 1;
+      }
       await sender.setParameters(parameters);
     } catch { /* Optional encoder preference. */ }
     if (videoStatus && !signal.aborted && pc.connectionState !== "closed") {
@@ -101,9 +109,10 @@ export function receiveVideo(root, send) {
   video.autoplay = video.muted = video.playsInline = true;
   video.hidden = true;
   root.querySelector(".picture").prepend(video);
-  let pc, attempted = false, timeout, control, moves, serial = 0;
+  let pc, attempted = false, timeout, disconnectTimer, control, moves, serial = 0;
   function close() {
     clearTimeout(timeout);
+    clearTimeout(disconnectTimer);
     const old = pc;
     pc = null;
     control = moves = null;
@@ -125,7 +134,10 @@ export function receiveVideo(root, send) {
       current = pc = connection();
       timeout = setTimeout(fallback, 12000);
       current.onconnectionstatechange = () => {
-        if (["disconnected", "failed"].includes(current.connectionState)) fallback();
+        if (current !== pc) return;
+        clearTimeout(disconnectTimer);
+        if (current.connectionState === "failed") fallback();
+        if (current.connectionState === "disconnected") disconnectTimer = setTimeout(fallback, 4000);
       };
       current.ondatachannel = ({ channel }) => {
         if (pc !== current) return;
