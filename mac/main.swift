@@ -133,6 +133,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         let epoch = UUID()
         session = epoch
         destination = target
+        target.pinWindow()
         // Keep the WebKit compositor active underneath the opaque preview.
         window.makeFirstResponder(nil)
         web.isHidden = false
@@ -293,6 +294,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         lastClick = nil
         lastAction = "尚未收到点击或键盘操作"
         backgroundAllowed = background
+        if background { destination?.pinWindow() }
         decide("interact")
         if !background { destination?.bringForward() }
     }
