@@ -192,6 +192,33 @@ final class WindowInput {
         return (rect, true)
     }
 
+    // Chromium clips offscreen rows to one point at the viewport boundary.
+    // Reveal the nearest clipped sibling without sending a global wheel event.
+    private func scrollWebContent(_ hit: AXUIElement, in window: AXUIElement,
+                                  at point: CGPoint, delta: Double) -> InputResult {
+        guard delta != 0 else { return .unsupported }
+        var child = hit
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.18
+        for _ in 0..<48 {
+            guard let parent = element(child, kAXParentAttribute), !CFEqual(parent, window),
+                  ProcessInfo.processInfo.systemUptime < deadline else { break }
+            defer { child = parent }
+            guard let frame = frameOf(parent), frame.height > 80, frame.contains(point),
+                  attribute(parent, "ChromeAXNodeId") != nil,
+                  let rows = attribute(parent, kAXChildrenAttribute) as? [AXUIElement],
+                  let index = rows.firstIndex(where: { CFEqual($0, child) }) else { continue }
+            let step = delta > 0 ? 1 : -1
+            for i in stride(from: index + step, to: step > 0 ? rows.count : -1, by: step).prefix(128) {
+                guard ProcessInfo.processInfo.systemUptime < deadline else { return .unsupported }
+                guard let box = frameOf(rows[i]), box.width > 1, box.height <= 1,
+                      step > 0 ? box.minY >= frame.maxY - 2 : box.maxY <= frame.minY + 2,
+                      belongsToWindow(rows[i], window) else { continue }
+                return AXUIElementPerformAction(rows[i], "AXScrollToVisible" as CFString) == .success ? .delivered : .unsupported
+            }
+        }
+        return .unsupported
+    }
+
     func apply(_ event: [String: Any], background: Bool = false) -> InputResult {
         guard AXIsProcessTrusted() else { return .permission }
         let active = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
@@ -254,7 +281,7 @@ final class WindowInput {
                   attribute(window, kAXMinimizedAttribute) as? Bool == false else { return .window }
             var node = window
             let deadline = ProcessInfo.processInfo.systemUptime + 0.18
-            for _ in 0..<24 {
+            for _ in 0..<48 {
                 guard ProcessInfo.processInfo.systemUptime < deadline else { return .noTarget }
                 guard let children = attribute(node, kAXChildrenAttribute) as? [AXUIElement] else { break }
                 var next: AXUIElement?
@@ -266,7 +293,7 @@ final class WindowInput {
                 node = next
                 if attribute(node, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole { return .field }
                 if let role = attribute(node, kAXRoleAttribute) as? String,
-                   [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, "AXLink"].contains(role) { break }
+                   [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXPopUpButtonRole, "AXLink"].contains(role) { break }
             }
             guard belongsToWindow(node, window) else { return .otherWindow }
             target = node
@@ -291,17 +318,20 @@ final class WindowInput {
               latest == rect, otherSpace == elsewhere else { return .changed }
         guard unobstructed(current) else { return .covered }
         if type == "click", let role = attribute(hit, kAXRoleAttribute) as? String,
-           ([kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole].contains(role) || (behind && role == "AXLink")) {
+           ([kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole].contains(role) || (behind && ["AXLink", kAXPopUpButtonRole].contains(role))) {
             // Do not retry a timed-out action as a second click.
             let result = AXUIElementPerformAction(hit, kAXPressAction as CFString)
             if result == .success { return .delivered }
             if result != .actionUnsupported { return .unsupported }
+            if role == kAXPopUpButtonRole {
+                return AXUIElementPerformAction(hit, kAXShowMenuAction as CFString) == .success ? .delivered : .unsupported
+            }
         }
         if type == "wheel", let delta = event["delta"] as? Double, delta.isFinite {
             if behind {
                 // Only move the selected control's own scroll bar in background.
                 var node = hit
-                for _ in 0..<16 {
+                for _ in 0..<48 {
                     if CFEqual(node, window) { break }
                     if let bar = element(node, kAXVerticalScrollBarAttribute),
                        belongsToWindow(bar, window),
@@ -317,7 +347,7 @@ final class WindowInput {
                     guard let parent = element(node, kAXParentAttribute) else { break }
                     node = parent
                 }
-                return .unsupported
+                return scrollWebContent(hit, in: window, at: point, delta: delta)
             }
             guard let scroll = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
                                        wheel1: Int32(max(-1000, min(1000, -delta))), wheel2: 0, wheel3: 0) else { return .unsupported }

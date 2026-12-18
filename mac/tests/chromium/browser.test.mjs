@@ -1,0 +1,116 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes, scryptSync } from "node:crypto";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { launchBrowser } from "../../../scripts/remote/browser.mjs";
+
+test("Chromium popup clicks and scrolling from another Space", {
+  skip: !process.env.SMC_SPACE_TEST, timeout: 95000
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), "smc-remote-"));
+  const password = randomBytes(24).toString("hex");
+  const port = 20000 + Math.floor(Math.random() * 30000);
+  const origin = "http://127.0.0.1:" + port;
+  const service = spawn(process.execPath, ["server.mjs"], { env: {
+    PATH: process.env.PATH, PORT: port, HOST: "127.0.0.1",
+    SMC_PRIVATE_PASSWORD_HASH: "test:" + scryptSync(password, "test", 64).toString("hex"),
+    SMC_PRIVATE_DATA_DIR: join(dir, "private"), SMC_TRANSFER_DIR: join(dir, "transfer")
+  }, stdio: ["ignore", "pipe", "inherit"] });
+  let host, browser;
+  t.after(async () => {
+    await browser?.close();
+    await host?.close();
+    service.kill();
+    await rm(dir, { recursive: true, force: true });
+  });
+  await once(service.stdout, "data", { signal: AbortSignal.timeout(5000) });
+  browser = await launchBrowser();
+  host = await launchBrowser();
+  async function visit(url) {
+    await guest.goto(origin + "/remote/?new");
+    await guest.goto(url);
+    await guest.waitForSelector("#entry:visible");
+    assert.equal(new URL(guest.url()).hash, "");
+    assert.equal(await guest.isVisible("#invite"), false);
+    await guest.click("#inviteForm button");
+  }
+  const admin = await host.newPage();
+  const guest = await browser.newPage({ viewport: { width: 1440, height: 940 } });
+  await admin.goto(origin + "/remote/");
+  const login = await admin.request.post(origin + "/api/private/login", { data: { password }, headers: { origin } });
+  assert.equal(login.status(), 200);
+
+  const { chromium } = await import("playwright");
+  const { browserPath } = await import("../../../scripts/remote/browser.mjs");
+  const gui = await chromium.launch({ headless: false, executablePath: browserPath(), chromiumSandbox: true,
+    args: ["--force-renderer-accessibility"] });
+  t.after(() => gui.close());
+  const page = await gui.newPage({ viewport: { width: 1230, height: 750 } });
+  const tag = "SMC-" + randomBytes(8).toString("hex");
+  await page.setContent(`<title>${tag}</title><style>
+    body{margin:0}button{position:fixed;left:5%;top:20%;width:30%;height:60%;font:40px system-ui}
+    main{position:fixed;inset:0 0 0 40%;overflow:auto}section{font:40px system-ui;height:110px;border-top:2px solid}
+    </style><button aria-haspopup="menu" onclick="this.innerText=Number(this.innerText)+1">0</button>
+    <main>${Array.from({ length: 90 }, (_, i) => "<section>Test row " + i + "</section>").join("")}</main>`);
+  await page.evaluate(() => document.querySelector("main").scrollTop = 2000);
+  await page.waitForTimeout(900);
+  const proc = spawn("mac/build/chromium-test", [tag], { stdio: ["pipe", "pipe", "inherit"] });
+  t.after(() => proc.stdin.end());
+  let frame, ready = false;
+  const { createInterface } = await import("node:readline");
+  createInterface({ input: proc.stdout }).on("line", line => {
+    if (line.startsWith("FRAME ")) frame = line.slice(6);
+    else {
+      t.diagnostic(line);
+      if (line.startsWith("READY")) ready = true;
+    }
+  });
+  for (let i = 0; i < 80 && !(ready && frame) && proc.exitCode == null; i++) await page.waitForTimeout(100);
+  assert.ok(ready && frame);
+  const macBridge = await readFile("mac/Host.js", "utf8");
+  const modules = await Promise.all(["channel", "live", "host"].map(name => readFile("public/remote/" + name + ".mjs", "utf8")));
+  await admin.evaluate(() => {
+    window.macEvents = [];
+    window.webkit = { messageHandlers: { room: { postMessage: m => window.macEvents.push(m) } } };
+  });
+  await admin.evaluate("(() => {const epoch='test';" +
+    modules.join("\n").replace(/^import .*$/gm, "").replace(/^export /gm, "") + macBridge + "})();");
+  const invite = await admin.evaluate(async image => {
+    await macRoom.draw(image);
+    await macRoom.start();
+    return macEvents.find(m => m.invite).invite;
+  }, frame);
+  await visit(invite);
+  await admin.waitForFunction(() => macEvents.some(e => e.status === "pending"));
+  await admin.evaluate(() => macRoom.decide("interact", macEvents.find(e => e.status === "pending").request));
+  await guest.waitForSelector("#viewer.streaming", { timeout: 15000 });
+  const box = await guest.locator("#screen").boundingBox();
+  let previous = 2000, clicks = 0;
+  for (const action of ["click", "up", "down", "click"]) {
+    const x = box.x + box.width * (action === "click" ? .2 : .72);
+    await admin.evaluate(() => macEvents.length = 0);
+    await guest.mouse.move(x, box.y + box.height * .55);
+    if (action === "click") {
+      await guest.mouse.click(x, box.y + box.height * .55);
+      clicks++;
+    } else await guest.mouse.wheel(0, action === "up" ? -300 : 300);
+    const event = await admin.waitForFunction(() =>
+      macEvents.find(m => ["click", "wheel"].includes(m.event?.type))?.event, null, { timeout: 3000 });
+    proc.stdin.write(JSON.stringify(await event.jsonValue()) + "\n");
+    // Allow the temporary fullscreen window to close before the next transition.
+    await guest.waitForTimeout(2000);
+    const [count, next] = await page.evaluate(() =>
+      [Number(document.querySelector("button").innerText), document.querySelector("main").scrollTop]);
+    t.diagnostic(JSON.stringify({ action, count, next }));
+    assert.equal(count, clicks);
+    if (action === "up") assert.ok(next < previous);
+    if (action === "down") assert.ok(next > previous);
+    previous = next;
+    await admin.evaluate(image => macRoom.draw(image), frame);
+  }
+  await admin.evaluate(() => macRoom.stop());
+});
