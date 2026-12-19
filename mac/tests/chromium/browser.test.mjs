@@ -56,7 +56,7 @@ test(sibling ? "Chromium pinned editor with another window in front" : "Chromium
     body{margin:0}button{position:fixed;left:5%;top:20%;width:30%;height:60%;font:40px system-ui}
     main{position:fixed;inset:0 0 0 40%;overflow:auto}section{font:40px system-ui;height:110px;border-top:2px solid}
     </style><button aria-haspopup="menu" onclick="this.innerText=Number(this.innerText)+1">0</button>
-    ${sibling ? '<div contenteditable="true" role="textbox" aria-multiline="true" style="position:fixed;left:5%;top:82%;width:30%;height:15%"><p><br></p></div>' :
+    ${sibling ? '<div contenteditable="true" aria-multiline="true" style="position:fixed;left:5%;top:82%;width:30%;height:15%"><p><br></p></div><span style="position:fixed;left:5%;top:82%;width:30%;height:15%" onclick="this.previousElementSibling.focus();this.remove()">Placeholder</span>' :
       '<textarea style="position:fixed;left:5%;top:82%;width:30%;height:15%"></textarea>'}
     <main>${Array.from({ length: 90 }, (_, i) => "<section>Test row " + i + "</section>").join("")}</main>`);
   await page.evaluate(() => document.querySelector("main").scrollTop = 2000);
@@ -120,6 +120,9 @@ test(sibling ? "Chromium pinned editor with another window in front" : "Chromium
     await admin.evaluate(() => macEvents.length = 0);
     if (kind === "click") await guest.mouse.click(box.x + box.width * .2, box.y + box.height * .9);
     if (kind === "text" && sibling) {
+      await guest.mouse.move(box.x + box.width * .72, box.y + box.height * .4);
+      const move = await admin.waitForFunction(() => macEvents.find(m => m.event?.type === "move")?.event, null, { timeout: 3000 });
+      proc.stdin.write(JSON.stringify(await move.jsonValue()) + "\n");
       const popup = page.waitForEvent("popup");
       await page.evaluate(() => { window.open("about:blank", "_blank", "popup,width=350,height=250,left=1300,top=100"); });
       other = await popup;

@@ -135,7 +135,25 @@ final class WindowInput {
     private var pinned: AXUIElement?
     private var editor: AXUIElement?
 
-    func clearEditor() { editor = nil }
+    private var pendingHit: (window: AXUIElement, point: CGPoint, rect: CGRect, until: TimeInterval)?
+
+    func clearEditor() { editor = nil; pendingHit = nil }
+
+    // A placeholder may disappear and focus the underlying rich editor only
+    // after mouseUp. Never adopt an arbitrary focused field or another window.
+    private func resolveEditor() {
+        guard editor == nil, let hit = pendingHit else { return }
+        guard ProcessInfo.processInfo.systemUptime <= hit.until,
+              let pinned, CFEqual(hit.window, pinned), ordinaryWindow(pinned),
+              matches(pinned, rect: hit.rect) else { pendingHit = nil; return }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.1)
+        guard let focused = element(app, kAXFocusedUIElementAttribute),
+              let field = editorAt(focused, window: pinned),
+              let box = frameOf(field), box.contains(hit.point) else { return }
+        editor = field
+        pendingHit = nil
+    }
 
     private func editable(_ field: AXUIElement, in window: AXUIElement) -> Bool {
         var owner: pid_t = 0
@@ -161,6 +179,7 @@ final class WindowInput {
 
     // A delayed reply may dismiss the guest keyboard, but cannot change focus.
     func acceptsTyping(background: Bool = false) -> Bool {
+        resolveEditor()
         guard let editor else { return false }
         if background, let pinned, editable(editor, in: pinned) { return true }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
@@ -343,6 +362,7 @@ final class WindowInput {
         guard active || background else { return .background }
         guard let type = event["type"] as? String else { return .unsupported }
         let keyboard = type == "text" || type == "key"
+        if keyboard { resolveEditor() }
         if keyboard && !active && (!background || editor == nil) { return .background }
         guard let list = visibleWindows() else { return .unavailable }
         let direct = type == "text" || (type == "key" && event["key"] as? String == "Backspace")
@@ -497,6 +517,9 @@ final class WindowInput {
         let kinds: [NSEvent.EventType] = type == "move" ? [.mouseMoved] : [.leftMouseDown, .leftMouseUp]
         let events = kinds.compactMap { windowMouse($0, id: id, rect: rect, point: point) }
         guard events.count == kinds.count else { return .unsupported }
+        if type == "click", editor == nil {
+            pendingHit = (window, point, rect, ProcessInfo.processInfo.systemUptime + 0.8)
+        }
         for mouse in events { mouse.postToPid(pid) }
         return .delivered
     }

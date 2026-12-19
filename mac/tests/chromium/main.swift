@@ -27,7 +27,7 @@ setbuf(stdout, nil)
 Task { @MainActor in
   do {
     let windows = try await SCShareableContent.excludingDesktopWindows(
-      true, onScreenWindowsOnly: true
+      true, onScreenWindowsOnly: false
     ).windows
     let matches = windows.filter {
       $0.owningApplication?.bundleIdentifier == "com.google.chrome.for.testing"
@@ -36,15 +36,19 @@ Task { @MainActor in
     guard matches.count == 1, let win = matches.first, let input = WindowInput(win),
       AXIsProcessTrusted()
     else {
-      print("missing target", matches.count)
+      print("missing target", matches.count, "ax", AXIsProcessTrusted())
       exit(3)
+    }
+    if let owner = win.owningApplication {
+      NSRunningApplication(processIdentifier: owner.processID)?.activate(options: [.activateAllWindows])
+      try await Task.sleep(nanoseconds: 900_000_000)
     }
     // The WindowServer moves windows during the Space transition.
     for _ in 0..<30 {
       if input.pinWindow() { break }
       try await Task.sleep(nanoseconds: 100_000_000)
     }
-    guard input.pinWindow() else { print("Window still moving"); exit(7) }
+    guard input.pinWindow() else { print("Window unavailable", win.isOnScreen, win.frame); exit(7) }
     capture.send = { _, data, done in
       print("FRAME", data)
       done()
@@ -58,7 +62,7 @@ Task { @MainActor in
         guard let msg = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
               let kind = msg["type"] as? String,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == input.pid else { exit(9) }
-        if kind != "click" {
+        if kind != "click" && kind != "move" {
           let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, 0) as? [[String: Any]]
           let first = list?.first { $0[kCGWindowOwnerPID as String] as? Int32 == input.pid &&
             $0[kCGWindowLayer as String] as? Int == 0 && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 }
@@ -66,7 +70,10 @@ Task { @MainActor in
           guard input.apply(["type":"key", "key":"Enter"], background:true) == .otherWindow else { exit(11) }
         }
         let result = input.apply(msg, background: true)
-        print("Sibling", kind, result, input.acceptsTyping(background: true))
+        if kind == "click" { try await Task.sleep(nanoseconds: 120_000_000) }
+        let editable = input.acceptsTyping(background: true)
+        print("Sibling", kind, result, editable)
+        guard editable else { exit(12) }
         guard result == .delivered else { exit(6) }
         continue
       }

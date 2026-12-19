@@ -27,6 +27,8 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
     var lastMove = 0.0
     var lastPreview = 0.0
     var feedbackUntil = 0.0
+    var actionRevision = 0
+    var clickRevision = 0
     var activity: NSObjectProtocol?
     var reconnecting = false
     var lastClick: String?
@@ -237,19 +239,31 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
             }
             if let point { preview.setPointer(point) }
             let result = destination?.apply(event, background: backgroundAllowed) ?? .window
+            if !moving { actionRevision &+= 1 }
+            if click { clickRevision &+= 1 }
             if click, let clickID = event["clickId"] as? Int {
-                let epoch = session
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-                    guard let self, self.session == epoch, self.approved == request else { return }
-                    let editable = result == .delivered && self.destination?.acceptsTyping(background: self.backgroundAllowed) == true
-                    self.invoke("macRoom.focus(request, clickID, editable)", ["request": request, "clickID": clickID, "editable": editable])
+                let epoch = session, revision = clickRevision, action = actionRevision
+                @MainActor func checkFocus(_ retry: Bool) {
+                    guard session == epoch, approved == request, clickRevision == revision, !reconnecting else { return }
+                    let editable = result == .delivered && destination?.acceptsTyping(background: backgroundAllowed) == true
+                    if retry && !editable && result == .delivered {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { checkFocus(false) }
+                        return
+                    }
+                    if actionRevision == action && result == .delivered {
+                        lastAction = editable ? "点击 · 已识别输入框" : "点击 · 未识别到可编辑输入框"
+                        lastClick = lastAction
+                        status.stringValue = lastAction
+                    }
+                    invoke("macRoom.focus(request, clickID, editable)", ["request": request, "clickID": clickID, "editable": editable])
                 }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { checkFocus(true) }
             }
             if click, let point { preview.setPointer(point, click: result == .delivered) }
             if !moving {
                 feedbackUntil = now + 5
                 lastAction = (event["type"] as? String == "click" ? "点击" : "输入") + " · " + result.rawValue
-                if click { lastClick = lastAction }
+                if click || event["type"] as? String == "text" || event["type"] as? String == "key" { lastClick = lastAction }
                 menu.button?.title = result == .delivered ? "■ 停止共享" : "操作暂停 · ■ 停止共享"
                 menu.button?.toolTip = lastAction
             }

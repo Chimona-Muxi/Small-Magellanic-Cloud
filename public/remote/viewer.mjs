@@ -98,8 +98,10 @@ export function createViewer(root, send, tr, painted) {
     send({ type: "click", ...p, clickId: ++clickId });
     // Mobile browsers need the tap itself to request keyboard focus.
     tapped = event.pointerType === "touch" ? p : null;
-    focusInput();
-    alignInput();
+    // Keep the WebKit keyboard request in the native touchend gesture.
+    // Pointer-only devices can request focus immediately.
+    if (tapped && touching) pendingFocus = clickId;
+    else focusInput();
   }
 
   screen.addEventListener("wheel", event => {
@@ -111,6 +113,20 @@ export function createViewer(root, send, tr, painted) {
 
   // Tap and scroll share one gesture. A second finger cancels remote gestures
   // so the browser can zoom locally without clicking the page underneath.
+  let touching = false, pendingFocus = null;
+  screen.addEventListener("touchstart", event => {
+    touching = event.touches.length === 1;
+    pendingFocus = null;
+  }, { passive: true });
+  screen.addEventListener("touchend", event => {
+    touching = false;
+    if (pendingFocus === clickId && !event.touches.length) {
+      if (event.cancelable) event.preventDefault();
+      focusInput();
+    }
+    pendingFocus = null;
+  }, { passive: false });
+  screen.addEventListener("touchcancel", () => { touching = false; pendingFocus = null; });
   screen.addEventListener("pointerdown", event => {
     if (!enabled || event.button !== 0) return;
     event.preventDefault();
@@ -158,6 +174,7 @@ export function createViewer(root, send, tr, painted) {
     if (!enabled) return;
     clearInput();
     text.focus({ preventScroll: true });
+    alignInput();
   }
   function typing() {
     return enabled && document.activeElement === text;
@@ -257,6 +274,8 @@ export function createViewer(root, send, tr, painted) {
     fullscreen.exit();
     pixels.textContent = "";
     ++clickId;
+    touching = false;
+    pendingFocus = null;
     text.hidden = true;
     root.style.removeProperty("--aspect");
     cancelMove();
