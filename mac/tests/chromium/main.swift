@@ -54,6 +54,22 @@ Task { @MainActor in
     print("READY", win.frame)
     for try await line in FileHandle.standardInput.bytes.lines {
 
+      if ProcessInfo.processInfo.environment["SMC_SIBLING"] == "1" {
+        guard let msg = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+              let kind = msg["type"] as? String,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == input.pid else { exit(9) }
+        if kind != "click" {
+          let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, 0) as? [[String: Any]]
+          let first = list?.first { $0[kCGWindowOwnerPID as String] as? Int32 == input.pid &&
+            $0[kCGWindowLayer as String] as? Int == 0 && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 }
+          guard let number = first?[kCGWindowNumber as String] as? UInt32, number != input.id else { exit(10) }
+          guard input.apply(["type":"key", "key":"Enter"], background:true) == .otherWindow else { exit(11) }
+        }
+        let result = input.apply(msg, background: true)
+        print("Sibling", kind, result, input.acceptsTyping(background: true))
+        guard result == .delivered else { exit(6) }
+        continue
+      }
       let blocker = Process()
       blocker.executableURL = Bundle.main.executableURL
       blocker.arguments = ["cover", "test"]
@@ -82,10 +98,10 @@ Task { @MainActor in
         }
         if kind == "text" {
           for char in ["a", "b", "c"] {
-            guard input.apply(["type": "text", "text": char], background: true) == .delivered else { exit(8) }
+            guard input.apply(["type": "text", "text": char], background: true) == .delivered else { print("failed fast input",char); exit(8) }
           }
         }
-        print("Background", kind, input.acceptsTyping())
+        print("Background", kind, input.acceptsTyping(background: true))
         break
 
       }

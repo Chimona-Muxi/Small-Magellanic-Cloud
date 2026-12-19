@@ -164,6 +164,18 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   const tap = (x, y) => mobile.touchscreen.tap(box.x + x * box.width / 1100, box.y + y * box.height / 750);
   await tap(550, 338);
   assert.equal(await mobile.evaluate(() => document.activeElement.id), "text");
+  // Simulate a keyboard reducing Safari's visual viewport without changing layout.
+  await mobile.evaluate(() => {
+    Object.defineProperty(visualViewport, "height", { configurable: true, value: 300 });
+    visualViewport.dispatchEvent(new Event("resize"));
+  });
+  const raised = await mobile.locator("#screen").boundingBox();
+  assert.ok(raised.y + raised.height * 338 / 750 < 260 && raised.y < box.y);
+  await mobile.evaluate(() => {
+    delete visualViewport.height;
+    visualViewport.dispatchEvent(new Event("resize"));
+  });
+  assert.equal((await mobile.locator("#screen").boundingBox()).y, box.y);
   await mobile.keyboard.insertText("手机中文");
   await mobile.keyboard.type("ab");
   await mobile.keyboard.press("Backspace");
@@ -342,7 +354,8 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   const lastClickId = await admin.evaluate(() => macEvents.find(e => e.event?.type === "click").event.clickId);
   await admin.evaluate(id => macRoom.focus(macEvents.find(m => m.status === "pending").request, id, false), lastClickId);
   await mobile.waitForFunction(() => document.activeElement.id !== "text");
-  await mobile.tap("#viewer .keyboard");
+  assert.equal(await mobile.locator("#viewer .keyboard").count(), 0);
+  await mobile.tap("#screen");
   await mobile.waitForFunction(() => document.activeElement.id === "text");
   const ime = await mobile.context().newCDPSession(mobile);
   await ime.send("Input.imeSetComposition", { text: "nihao", selectionStart: 5, selectionEnd: 5 });

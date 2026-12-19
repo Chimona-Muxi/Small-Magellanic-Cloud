@@ -17,12 +17,7 @@ export function createViewer(root, send, tr, painted) {
       <div class="readout"><span id="domain" dir="auto"></span><span id="pixels"></span></div>
     </div>
     <textarea id="text" rows="1" tabindex="-1" autocapitalize="off" autocorrect="off"
-      spellcheck="false" autocomplete="off" enterkeyhint="enter" hidden></textarea>
-    <button type="button" class="keyboard" aria-pressed="false" hidden>
-      <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/>
-        <path d="M6 9h.4M10 9h.4M14 9h.4M18 9h.4M6 12h.4M10 12h.4M14 12h.4M18 12h.4M8 15.5h8"/>
-      </svg>
-    </button>`;
+      spellcheck="false" autocomplete="off" enterkeyhint="enter" hidden></textarea>`;
 
   const fullscreen = installFullscreen(root, tr);
   const screen = root.querySelector("#screen");
@@ -37,9 +32,6 @@ export function createViewer(root, send, tr, painted) {
     cursor.style.left = box.left - outer.left + box.width * cursorPoint.x / width - 2 + "px";
     cursor.style.top = box.top - outer.top + box.height * cursorPoint.y / height - 2 + "px";
   }
-  const resize = new ResizeObserver(renderPointer);
-  resize.observe(screen);
-  resize.observe(picture);
   function pointer(p, click = false) {
     cursorPoint = domain === "Mac" ? p : null;
     renderPointer();
@@ -58,7 +50,6 @@ export function createViewer(root, send, tr, painted) {
     if (!enabled) fullscreen.toggle();
   };
   const domainLabel = root.querySelector("#domain");
-  const keyboard = root.querySelector(".keyboard");
   let clickId = 0;
   const text = root.querySelector("#text");
   let domain = "";
@@ -76,8 +67,6 @@ export function createViewer(root, send, tr, painted) {
     fullscreen.refresh();
     screen.alt = tr("title");
     text.setAttribute("aria-label", tr("directInput"));
-    keyboard.title = tr("directInput");
-    keyboard.setAttribute("aria-label", keyboard.title);
     domainLabel.textContent = domain === "Share" ? tr("watch") : domain === "Test" ? tr("test") : domain;
   }
 
@@ -108,7 +97,9 @@ export function createViewer(root, send, tr, painted) {
     pointer(p, true);
     send({ type: "click", ...p, clickId: ++clickId });
     // Mobile browsers need the tap itself to request keyboard focus.
+    tapped = event.pointerType === "touch" ? p : null;
     focusInput();
+    alignInput();
   }
 
   screen.addEventListener("wheel", event => {
@@ -174,16 +165,38 @@ export function createViewer(root, send, tr, painted) {
   function stopInput() {
     composing = false;
     text.value = "";
-    keyboard.setAttribute("aria-pressed", "false");
+    tapped = null;
+    alignInput();
   }
-  text.addEventListener("focus", () => keyboard.setAttribute("aria-pressed", "true"));
   text.addEventListener("blur", stopInput);
-  keyboard.addEventListener("pointerdown", e => e.preventDefault());
-  keyboard.onclick = () => {
-    ++clickId;
-    if (typing()) text.blur();
-    else focusInput();
-  };
+
+  // Safari may pan the visual viewport as well as shrink it. Keep the
+  // actual tap visible and move the video, hit surface and cursor together.
+  let tapped, shift = 0;
+  const viewport = window.visualViewport;
+  function alignInput() {
+    let next = 0;
+    if (tapped && typing() && viewport && viewport.scale === 1) {
+      const box = screen.getBoundingClientRect();
+      const y = box.top - shift + box.height * tapped.y / height;
+      const top = viewport.offsetTop;
+      const bottom = top + viewport.height;
+      const pad = Math.min(56, viewport.height / 4);
+      if (root.classList.contains("expanded")) {
+        next = Math.round(Math.max(top + pad - y, Math.min(0, bottom - pad - y)));
+      } else if (y > bottom - pad || y < top + pad) {
+        window.scrollBy({ top: y - (top + viewport.height / 2), behavior: "instant" });
+      }
+    }
+    if (shift === next) return;
+    shift = next;
+    picture.style.translate = shift ? "0 " + shift + "px" : "";
+  }
+  viewport?.addEventListener("resize", alignInput);
+  viewport?.addEventListener("scroll", alignInput);
+  const layout = new ResizeObserver(() => { renderPointer(); alignInput(); });
+  layout.observe(screen);
+  layout.observe(picture);
   function commit() {
     if (!typing() || composing) return;
     const value = text.value.startsWith(anchor) ? text.value.slice(1) : text.value;
@@ -244,7 +257,7 @@ export function createViewer(root, send, tr, painted) {
     fullscreen.exit();
     pixels.textContent = "";
     ++clickId;
-    keyboard.hidden = text.hidden = true;
+    text.hidden = true;
     root.style.removeProperty("--aspect");
     cancelMove();
     enabled = composing = interactiveTab = false;
@@ -266,7 +279,7 @@ export function createViewer(root, send, tr, painted) {
       screen.classList.toggle("virtual", domain === "Mac");
       enabled = !watching;
       screen.tabIndex = watching ? -1 : 0;
-      keyboard.hidden = text.hidden = watching;
+      text.hidden = watching;
       refresh();
     }
     interactiveTab = data.target === "Share" && ["chatgpt.com", "Mac"].includes(domain);

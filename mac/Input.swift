@@ -160,9 +160,10 @@ final class WindowInput {
     }
 
     // A delayed reply may dismiss the guest keyboard, but cannot change focus.
-    func acceptsTyping() -> Bool {
+    func acceptsTyping(background: Bool = false) -> Bool {
         guard let editor else { return false }
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid { return true }
+        if background, let pinned, editable(editor, in: pinned) { return true }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
         let app = AXUIElementCreateApplication(pid)
         guard let focused = element(app, kAXFocusedUIElementAttribute) else { return false }
         return CFEqual(editor, focused)
@@ -187,13 +188,23 @@ final class WindowInput {
         let replacement = value.replacingCharacters(in: NSRange(location: range.location, length: range.length), with: text)
         var caret = CFRange(location: range.location + text.utf16.count, length: 0)
         guard let position = AXValueCreate(.cfRange, &caret),
-              AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, replacement as CFString) == .success,
-              AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, position) == .success else { return .unsupported }
+              AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, replacement as CFString) == .success else { return .unsupported }
         // The renderer updates its AX cache asynchronously. Don't base the
         // next character on the value from before this write.
-        let deadline = ProcessInfo.processInfo.systemUptime + 0.065
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.12
+        var positioned = false
         repeat {
-            if attribute(field, kAXValueAttribute) as? String == replacement,
+            let updatedValue = attribute(field, kAXValueAttribute) as? String
+            // A rich editor may still expose the old paragraph when the write
+            // returns. Setting the selection then clamps the caret to zero.
+            if !positioned && updatedValue == replacement {
+                guard AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, position) == .success else {
+                    clearEditor()
+                    return .unsupported
+                }
+                positioned = true
+            }
+            if positioned, updatedValue == replacement,
                let updated = attribute(field, kAXSelectedTextRangeAttribute),
                CFGetTypeID(updated) == AXValueGetTypeID(),
                AXValueGetValue(updated as! AXValue, .cfRange, &range),
@@ -334,18 +345,30 @@ final class WindowInput {
         let keyboard = type == "text" || type == "key"
         if keyboard && !active && (!background || editor == nil) { return .background }
         guard let list = visibleWindows() else { return .unavailable }
-        let crossSpace = background && (!keyboard || !active)
+        let direct = type == "text" || (type == "key" && event["key"] as? String == "Backspace")
+        let crossSpace = background && (!keyboard || !active || direct)
         guard let (rect, elsewhere) = locate(list, allowOtherSpace: crossSpace) else { return .window }
         guard abs(rect.width - size.width) < 2, abs(rect.height - size.height) < 2 else { return .resized }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.12)
         if keyboard {
-            if !active { return backgroundText(event, rect: rect) }
+            // An approved pinned field can receive an AX edit even while a sibling
+            // window of the same app is in front. Never send process keys here.
+            if !active || (background && direct && pinned != nil) {
+                return backgroundText(event, rect: rect)
+            }
             // Keyboard input has no hit point, so require the front window too.
             let front = list.first { $0[kCGWindowOwnerPID as String] as? Int32 == pid &&
                 $0[kCGWindowLayer as String] as? Int == 0 && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 }
-            guard front?[kCGWindowNumber as String] as? UInt32 == id else { return .otherWindow }
+            let isFront = front?[kCGWindowNumber as String] as? UInt32 == id
+            guard isFront || (direct && pinned != nil) else { return .otherWindow }
             guard let focused = element(app, kAXFocusedWindowAttribute), matches(focused, rect: rect) else { return .focus }
+            if !isFront {
+                guard let pinned, CFEqual(pinned, focused) else { return .otherWindow }
+                guard let field = element(app, kAXFocusedUIElementAttribute),
+                      let editor, CFEqual(editor, field) else { return .field }
+                return backgroundText(event, rect: rect)
+            }
             guard ordinaryWindow(focused) else { return .dialog }
             guard let field = element(app, kAXFocusedUIElementAttribute),
                   let editor, CFEqual(editor, field), editable(field, in: focused) else { return .field }

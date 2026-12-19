@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchBrowser } from "../../../scripts/remote/browser.mjs";
 
-test("Chromium popup clicks and scrolling from another Space", {
+const sibling = process.env.SMC_SIBLING === "1";
+test(sibling ? "Chromium pinned editor with another window in front" : "Chromium popup clicks and scrolling from another Space", {
   skip: !process.env.SMC_SPACE_TEST, timeout: 95000
 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), "smc-remote-"));
@@ -55,7 +56,8 @@ test("Chromium popup clicks and scrolling from another Space", {
     body{margin:0}button{position:fixed;left:5%;top:20%;width:30%;height:60%;font:40px system-ui}
     main{position:fixed;inset:0 0 0 40%;overflow:auto}section{font:40px system-ui;height:110px;border-top:2px solid}
     </style><button aria-haspopup="menu" onclick="this.innerText=Number(this.innerText)+1">0</button>
-    <textarea style="position:fixed;left:5%;top:82%;width:30%;height:15%"></textarea>
+    ${sibling ? '<div contenteditable="true" role="textbox" aria-multiline="true" style="position:fixed;left:5%;top:82%;width:30%;height:15%"><p><br></p></div>' :
+      '<textarea style="position:fixed;left:5%;top:82%;width:30%;height:15%"></textarea>'}
     <main>${Array.from({ length: 90 }, (_, i) => "<section>Test row " + i + "</section>").join("")}</main>`);
   await page.evaluate(() => document.querySelector("main").scrollTop = 2000);
   await page.waitForTimeout(3000);
@@ -91,7 +93,7 @@ test("Chromium popup clicks and scrolling from another Space", {
   await guest.waitForSelector("#viewer.streaming", { timeout: 15000 });
   const box = await guest.locator("#screen").boundingBox();
   let previous = 2000, clicks = 0;
-  for (const action of ["click", "up", "down", "click"]) {
+  for (const action of sibling ? [] : ["click", "up", "down", "click"]) {
     const x = box.x + box.width * (action === "click" ? .2 : .72);
     await admin.evaluate(() => macEvents.length = 0);
     await guest.mouse.move(x, box.y + box.height * .55);
@@ -113,16 +115,41 @@ test("Chromium popup clicks and scrolling from another Space", {
     previous = next;
     await admin.evaluate(image => macRoom.draw(image), frame);
   }
+  let other;
   for (const kind of ["click", "text", "key"]) {
     await admin.evaluate(() => macEvents.length = 0);
     if (kind === "click") await guest.mouse.click(box.x + box.width * .2, box.y + box.height * .9);
+    if (kind === "text" && sibling) {
+      const popup = page.waitForEvent("popup");
+      await page.evaluate(() => { window.open("about:blank", "_blank", "popup,width=350,height=250,left=1300,top=100"); });
+      other = await popup;
+      await other.setContent("<textarea autofocus></textarea>");
+      await other.bringToFront();
+      await other.locator("textarea").focus();
+      await other.waitForFunction(() => document.hasFocus());
+    }
+    if (kind === "text" && sibling) {
+      await guest.keyboard.type("hello");
+      await admin.waitForFunction(() => macEvents.filter(m => m.event?.type === "text").length === 5);
+      const letters = await admin.evaluate(() => macEvents.filter(m => m.event?.type === "text").map(m => m.event));
+      for (const letter of letters) proc.stdin.write(JSON.stringify(letter) + "\n");
+      await page.waitForFunction(() => document.querySelector("[contenteditable]").textContent === "hello", null, { timeout: 3000 });
+      assert.equal(await other.inputValue("textarea"), "");
+      continue;
+    }
     if (kind === "text") await guest.keyboard.insertText("中文🙂");
     if (kind === "key") await guest.keyboard.press("Backspace");
     const event = await admin.waitForFunction(k =>
       macEvents.find(m => m.event?.type === k)?.event, kind, { timeout: 3000 });
     proc.stdin.write(JSON.stringify(await event.jsonValue()) + "\n");
     await guest.waitForTimeout(2000);
-    t.diagnostic(await page.evaluate(() => document.activeElement.tagName + " " + document.querySelector("textarea").value.length));
+    if (sibling) {
+      assert.equal(await page.locator("[contenteditable]").textContent(), {click:"",text:"hello",key:"hell"}[kind]);
+      if (other) assert.equal(await other.inputValue("textarea"), "");
+      continue;
+    }
+    const expected = { click: "", text: "中文🙂abc", key: "中文🙂ab" }[kind];
+    await page.waitForFunction(value => document.querySelector("textarea").value === value, expected, { timeout: 3000 });
     assert.equal(await page.inputValue("textarea"), { click: "", text: "中文🙂abc", key: "中文🙂ab" }[kind]);
   }
   await admin.evaluate(() => macRoom.stop());

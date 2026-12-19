@@ -241,7 +241,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
                 let epoch = session
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
                     guard let self, self.session == epoch, self.approved == request else { return }
-                    let editable = result == .delivered && self.destination?.acceptsTyping() == true
+                    let editable = result == .delivered && self.destination?.acceptsTyping(background: self.backgroundAllowed) == true
                     self.invoke("macRoom.focus(request, clickID, editable)", ["request": request, "clickID": clickID, "editable": editable])
                 }
             }
