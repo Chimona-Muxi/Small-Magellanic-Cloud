@@ -113,6 +113,7 @@ function enter({ name, key }) {
         guest = { name, status, target, until };
         renderGuest();
       }
+      if (message.focus) viewer.focusResult(message.focus);
       if (message.image) {
         viewer.frame(message);
         if (target === "Share") receiver.start(message.offer);

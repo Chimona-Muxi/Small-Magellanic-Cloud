@@ -2,7 +2,7 @@
 const notify = body => window.webkit.messageHandlers.room.postMessage({ ...body, epoch });
 const canvas = document.createElement("canvas");
 const ctx = canvas.getContext("2d", { alpha: false });
-let host, media, latest, currentRequest, closed = false;
+let onFocus, host, media, latest, currentRequest, closed = false;
 const still = document.createElement("canvas");
 let cacheSource, cacheImage, cacheLimit, lastChange = 0;
 function snapshot(fast, push, congested) {
@@ -58,7 +58,13 @@ async function start() {
       url.hash = new URLSearchParams({ room: room.name, key: room.key }).toString();
       notify({ state: "room", status: room.status, request: room.request || "", invite: url.href });
     },
-    async open(_, signal, control) {
+    async open(_, signal, control, reportFocus) {
+      let focus;
+      onFocus = (id, clickId, editable) => {
+        if (!control || closed || signal.aborted || id !== request || !Number.isSafeInteger(clickId)) return;
+        focus = { clickId, editable };
+        reportFocus(focus);
+      };
       const request = currentRequest;
       // Refresh a static canvas for receivers which attach after the first frame.
       const timer = setInterval(() => {
@@ -88,7 +94,7 @@ async function start() {
           const motion = fast && performance.now() - lastChange < 500;
           const image = snapshot(motion, push, congested);
           if (!live) report((push ? "加密长连接" : "截图传输") + (motion ? " · 动态" : " · 高清"));
-          return { image, format: "jpeg", domain: control ? "Mac" : "Share" };
+          return { image, focus, format: "jpeg", domain: control ? "Mac" : "Share" };
         }
       };
     }
@@ -99,6 +105,7 @@ async function start() {
 }
 globalThis.macRoom = {
   draw, start,
+  focus: (...args) => onFocus?.(...args),
   decide(type, request) { return host.command({ type, request }); },
   stop() {
     closed = true;

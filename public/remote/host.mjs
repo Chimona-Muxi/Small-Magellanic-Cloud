@@ -90,7 +90,11 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
       report();
       await publish(peer, { status: "starting", target: room.target, until: room.until });
       abort.signal.throwIfAborted();
-      peer.session = await open(room.target, abort.signal, control);
+      peer.session = await open(room.target, abort.signal, control, focus => {
+        if (control && peer.status === "active" && !abort.signal.aborted && peer.video?.live) {
+          publish(peer, { status: "active", target: room.target, until: room.until, focus }).catch(() => {});
+        }
+      });
       if (abort.signal.aborted) return peer.session.close?.();
       if (sharing && peer.session.files !== false) peer.transfer = { id: peer.id, secret: randomId() };
       if (peer.session.stream) {
@@ -103,7 +107,7 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
         } : null;
         peer.video = broadcast(peer.session.stream, abort.signal, turn, input, peer.session.videoStatus);
       }
-      let last, offered, still = 0, lastDomain, sentAt = 0, reduceUntil = 0;
+      let last, lastFocus, offered, still = 0, lastDomain, sentAt = 0, reduceUntil = 0;
       peer.frames = peer.painted = 0;
       const sending = new Set();
       while (!abort.signal.aborted && room.until > Date.now()) {
@@ -125,10 +129,11 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
         }
         let frame = await peer.session.frame(fast, Boolean(push), Date.now() < reduceUntil);
         const offer = peer.video?.offer;
-        const changed = frame.image !== last || frame.domain !== lastDomain || offer !== offered;
+        const changed = frame.focus !== lastFocus || frame.image !== last || frame.domain !== lastDomain || offer !== offered;
         if (changed) still = 0;
         const refine = fast && !peer.session.videoStatus && !changed && ++still === 16;
         if (changed || refine) {
+          lastFocus = frame.focus;
           last = frame.image;
           lastDomain = frame.domain;
           offered = offer;

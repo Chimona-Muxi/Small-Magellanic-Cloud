@@ -163,8 +163,12 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   assert.ok(Math.abs(box.width / box.height - 1100 / 750) < .01);
   const tap = (x, y) => mobile.touchscreen.tap(box.x + x * box.width / 1100, box.y + y * box.height / 750);
   await tap(550, 338);
-  await mobile.fill("#text", "手机中文");
-  await mobile.tap("#compose button[type=submit]");
+  assert.equal(await mobile.evaluate(() => document.activeElement.id), "text");
+  await mobile.keyboard.insertText("手机中文");
+  await mobile.keyboard.type("ab");
+  await mobile.keyboard.press("Backspace");
+  await page.waitForFunction(() => document.querySelector("#message").value === "手机中文a");
+  await mobile.keyboard.press("Backspace");
   await tap(890, 480);
   await page.locator("#result").filter({ hasText: "手机中文" }).waitFor({ timeout: 6000 });
   await mobile.tap("#viewer .expand");
@@ -211,7 +215,7 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await admin.click('[data-action="approve"]');
   await mobile.waitForSelector("#screen[src]");
   assert.equal(await mobile.textContent("#domain"), "View only");
-  assert.equal(await mobile.isVisible("#compose"), false);
+  assert.equal(await mobile.isVisible(".keyboard"), false);
   await mobile.waitForFunction(() => document.querySelector("#viewer video").videoWidth > 0 &&
     document.querySelector("#viewer").classList.contains("streaming"), null, { timeout: 15000 });
   const started = Date.now();
@@ -288,8 +292,7 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   console.log("WebRTC mouse click to host (ms)", Date.now() - clickStart);
   const click = await admin.evaluate(() => window.received.find(e => e.type === "click"));
   assert.ok(Math.abs(click.x - 275) < 5 && Math.abs(click.y - 375) < 5 && click.serial);
-  await mobile.fill("#text", "测试授权");
-  await mobile.click("#compose button");
+  await mobile.keyboard.insertText("测试授权");
   await admin.waitForFunction(() => window.received.some(e => e.text === "测试授权"));
   await admin.evaluate(() => { window.testHandle = null; });
   await admin.waitForSelector("#choices:visible");
@@ -336,6 +339,17 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await mobile.locator("#screen").click();
   await admin.waitForFunction(() => macEvents.some(e => e.event?.type === "click" && e.epoch === "test" &&
     e.request === macEvents.find(m => m.status === "pending").request));
+  const lastClickId = await admin.evaluate(() => macEvents.find(e => e.event?.type === "click").event.clickId);
+  await admin.evaluate(id => macRoom.focus(macEvents.find(m => m.status === "pending").request, id, false), lastClickId);
+  await mobile.waitForFunction(() => document.activeElement.id !== "text");
+  await mobile.tap("#viewer .keyboard");
+  await mobile.waitForFunction(() => document.activeElement.id === "text");
+  const ime = await mobile.context().newCDPSession(mobile);
+  await ime.send("Input.imeSetComposition", { text: "nihao", selectionStart: 5, selectionEnd: 5 });
+  await ime.send("Input.insertText", { text: "你好🙂" });
+  await mobile.keyboard.press("Enter");
+  await admin.waitForFunction(() => macEvents.some(m => m.event?.key === "Enter"));
+  assert.deepEqual(await admin.evaluate(() => macEvents.filter(m => m.event?.type === "text").map(m => m.event.text)), ["你好🙂"]);
   // Rejoin without video negotiation to exercise encrypted snapshot input.
   await mobile.click("#leave");
   await admin.waitForFunction(() => macEvents.filter(e => e.state === "room").at(-1)?.status === "idle");
@@ -412,7 +426,7 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await admin.click('[data-action="approve"]');
   await mobile.waitForFunction(() => document.querySelector("#screen").naturalWidth === 2560);
   assert.equal(await mobile.isVisible(".guest-pointer"), false);
-  assert.equal(await mobile.isVisible("#compose"), false);
+  assert.equal(await mobile.isVisible(".keyboard"), false);
   await admin.click("#leaveHost");
   assert.deepEqual(errors, []);
 });

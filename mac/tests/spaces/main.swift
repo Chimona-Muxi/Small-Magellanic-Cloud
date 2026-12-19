@@ -29,6 +29,11 @@ if args.count == 6 {
         timer.invalidate()
         guard target.apply(["type": "click", "x": 550.0, "y": 375.0]) == .background,
               target.apply(["type": "key", "key": "Enter"], background: true) == .background else { exit(4) }
+        guard target.apply(["type": "click", "x": 150.0, "y": 180.0], background: true) == .delivered,
+              target.acceptsTyping(),
+              target.apply(["type": "text", "text": "中文🙂"], background: true) == .delivered,
+              target.apply(["type": "key", "key": "Backspace"], background: true) == .delivered,
+              target.apply(["type": "key", "key": "Enter"], background: true) == .background else { exit(11) }
         for (type,x) in [("click", 850.0), ("wheel", 450.0), ("click", 150.0)] {
             guard let visible = CGWindowListCopyWindowInfo(.optionOnScreenOnly, 0) as? [[String: Any]],
                   sharedBounds(in: visible, id: target.id, pid: target.pid) == nil else { exit(8) }
@@ -36,6 +41,8 @@ if args.count == 6 {
             print(type, x, result)
             guard result == .delivered else { exit(9) }
         }
+        guard !target.acceptsTyping(),
+              target.apply(["type": "text", "text": "unexpected"], background: true) == .background else { exit(12) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
             exit(NSWorkspace.shared.frontmostApplication?.processIdentifier == front ? 0 : 5)
         }
@@ -62,24 +69,25 @@ doc.setSelectedRange(NSRange(location: 0, length: 0))
 scroll.documentView = doc
 let web = WKWebView(frame: NSRect(x: 640, y: 0, width: 430, height: 420))
 web.loadHTMLString("<button style='position:fixed;inset:20%' onclick='window.hits=(window.hits||0)+1'>Click</button>", baseURL: nil)
-for view in [button, scroll, web] as [NSView] { panel.contentView!.addSubview(view) }
+let editor = NSTextView(frame: NSRect(x: 50, y: 290, width: 200, height: 80))
+for view in [button, scroll, web, editor] as [NSView] { panel.contentView!.addSubview(view) }
 panel.makeKeyAndOrderFront(nil)
 app.activate(ignoringOtherApps: true)
 let child = Process()
-DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
+DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
     scroll.contentView.scroll(to: .zero)
     child.executableURL = Bundle.main.executableURL
     child.arguments = [String(panel.windowNumber), String(Double(panel.frame.width)), String(Double(panel.frame.height)), String(Double(panel.frame.minX)), String(Double(panel.frame.minY))]
     do { try child.run() } catch { exit(6) }
 
 }
-DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+DispatchQueue.main.asyncAfter(deadline: .now() + 11) {
     web.evaluateJavaScript("window.hits || 0") { result, _ in
         let clicks = result as? Int ?? -1
         let offset = scroll.contentView.bounds.minY
-        print("Native", counter.count, "scroll", offset, "web", clicks)
-        exit(!child.isRunning && child.terminationStatus == 0 && counter.count == 1 && offset > 0 && clicks == 1 ? 0 : 1)
+        print("status",child.isRunning ? -1 : child.terminationStatus,"Native", counter.count, "scroll", offset, "web", clicks, "text", editor.string)
+        exit(!child.isRunning && child.terminationStatus == 0 && counter.count == 1 && offset > 0 && clicks == 1 && editor.string == "中文" ? 0 : 1)
     }
 }
-DispatchQueue.main.asyncAfter(deadline: .now() + 10) { exit(7) }
+DispatchQueue.main.asyncAfter(deadline: .now() + 13) { exit(7) }
 app.run()

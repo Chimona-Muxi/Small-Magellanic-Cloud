@@ -16,12 +16,13 @@ export function createViewer(root, send, tr, painted) {
       </svg>
       <div class="readout"><span id="domain" dir="auto"></span><span id="pixels"></span></div>
     </div>
-    <form id="compose" autocomplete="off">
-      <input id="text" maxlength="4096" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" />
-      <button type="submit" class="button primary"></button>
-      <button type="button" class="button" data-key="Backspace" aria-label="Backspace">⌫</button>
-      <button type="button" class="button" data-key="Enter">Enter ↵</button>
-    </form>`;
+    <textarea id="text" rows="1" tabindex="-1" autocapitalize="off" autocorrect="off"
+      spellcheck="false" autocomplete="off" enterkeyhint="enter" hidden></textarea>
+    <button type="button" class="keyboard" aria-pressed="false" hidden>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/>
+        <path d="M6 9h.4M10 9h.4M14 9h.4M18 9h.4M6 12h.4M10 12h.4M14 12h.4M18 12h.4M8 15.5h8"/>
+      </svg>
+    </button>`;
 
   const fullscreen = installFullscreen(root, tr);
   const screen = root.querySelector("#screen");
@@ -57,7 +58,8 @@ export function createViewer(root, send, tr, painted) {
     if (!enabled) fullscreen.toggle();
   };
   const domainLabel = root.querySelector("#domain");
-  const form = root.querySelector("#compose");
+  const keyboard = root.querySelector(".keyboard");
+  let clickId = 0;
   const text = root.querySelector("#text");
   let domain = "";
   let enabled = false;
@@ -73,9 +75,9 @@ export function createViewer(root, send, tr, painted) {
   function refresh() {
     fullscreen.refresh();
     screen.alt = tr("title");
-    text.placeholder = tr("text");
-    text.setAttribute("aria-label", text.placeholder);
-    form.querySelector("[type=submit]").textContent = tr("insert");
+    text.setAttribute("aria-label", tr("directInput"));
+    keyboard.title = tr("directInput");
+    keyboard.setAttribute("aria-label", keyboard.title);
     domainLabel.textContent = domain === "Share" ? tr("watch") : domain === "Test" ? tr("test") : domain;
   }
 
@@ -102,10 +104,11 @@ export function createViewer(root, send, tr, painted) {
   function click(event) {
     cancelMove();
     flushScroll();
-    screen.focus({ preventScroll: true });
     const p = point(event);
     pointer(p, true);
-    send({ type: "click", ...p });
+    send({ type: "click", ...p, clickId: ++clickId });
+    // Mobile browsers need the tap itself to request keyboard focus.
+    focusInput();
   }
 
   screen.addEventListener("wheel", event => {
@@ -119,6 +122,7 @@ export function createViewer(root, send, tr, painted) {
   // so the browser can zoom locally without clicking the page underneath.
   screen.addEventListener("pointerdown", event => {
     if (!enabled || event.button !== 0) return;
+    event.preventDefault();
     if (!event.isPrimary) {
       gesture = null;
       return;
@@ -151,33 +155,87 @@ export function createViewer(root, send, tr, painted) {
   screen.addEventListener("pointerleave", e => { cancelMove(); gesture = null; if (e.pointerType === "mouse") pointer(null); });
   screen.addEventListener("pointercancel", () => { gesture = null; });
 
-  // Only the focused image forwards physical key presses. Tab and all
-  // browser shortcuts stay local, as do drafts until explicitly inserted.
-  screen.addEventListener("keydown", event => {
-    if (!enabled || document.activeElement !== screen || event.isComposing ||
-        event.ctrlKey || event.metaKey || event.altKey) return;
-    const key = event.key;
-    if (navigationKeys.has(key)) {
-      event.preventDefault();
-      send({ type: "key", key: event.shiftKey && key === "Enter" ? "Shift+Enter" : key });
-    } else if ([...key].length === 1) {
-      event.preventDefault();
-      send({ type: "text", text: key });
+  // Keep one local character so soft keyboards also emit Backspace when
+  // there is no pending composition. Never mirror the remote field contents.
+  const anchor = "\u200b";
+  function clearInput() {
+    composing = false;
+    text.value = anchor;
+    text.setSelectionRange(1, 1);
+  }
+  function focusInput() {
+    if (!enabled) return;
+    clearInput();
+    text.focus({ preventScroll: true });
+  }
+  function typing() {
+    return enabled && document.activeElement === text;
+  }
+  function stopInput() {
+    composing = false;
+    text.value = "";
+    keyboard.setAttribute("aria-pressed", "false");
+  }
+  text.addEventListener("focus", () => keyboard.setAttribute("aria-pressed", "true"));
+  text.addEventListener("blur", stopInput);
+  keyboard.addEventListener("pointerdown", e => e.preventDefault());
+  keyboard.onclick = () => {
+    ++clickId;
+    if (typing()) text.blur();
+    else focusInput();
+  };
+  function commit() {
+    if (!typing() || composing) return;
+    const value = text.value.startsWith(anchor) ? text.value.slice(1) : text.value;
+    clearInput();
+    // Keep pasted text within the receiver limit without splitting a surrogate pair.
+    let chunk = "";
+    for (const char of value) {
+      if (chunk.length + char.length > 4096) {
+        send({ type: "text", text: chunk });
+        chunk = "";
+      }
+      chunk += char;
+    }
+    if (chunk) send({ type: "text", text: chunk });
+  }
+  text.addEventListener("compositionstart", () => { composing = true; });
+  text.addEventListener("compositionend", () => {
+    composing = false;
+    // Safari may deliver a final input after compositionend, Chrome before it.
+    queueMicrotask(commit);
+  });
+  text.addEventListener("input", e => {
+    if (!typing() || composing || e.isComposing) return;
+    if (e.inputType === "deleteContentBackward" && !text.value) {
+      send({ type: "key", key: "Backspace" });
+      clearInput();
+    } else commit();
+  });
+  text.addEventListener("beforeinput", e => {
+    if (!typing() || composing || e.isComposing || !e.cancelable) return;
+    const key = { deleteContentBackward: "Backspace", deleteContentForward: "Delete",
+      insertLineBreak: "Enter", insertParagraph: "Enter" }[e.inputType];
+    if (key) {
+      e.preventDefault();
+      send({ type: "key", key });
     }
   });
-  text.addEventListener("compositionstart", () => { composing = true; });
-  text.addEventListener("compositionend", () => { composing = false; });
-  form.addEventListener("submit", event => {
-    event.preventDefault();
-    if (!enabled || composing || !text.value) return;
-    send({ type: "text", text: text.value });
-    text.value = "";
-    screen.focus({ preventScroll: true });
-  });
-  for (const button of form.querySelectorAll("[data-key]")) {
-    button.onclick = () => {
-      if (enabled) send({ type: "key", key: button.dataset.key });
-    };
+  function keydown(event) {
+    if (!enabled || document.activeElement !== event.currentTarget || composing ||
+        event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (navigationKeys.has(event.key)) {
+      event.preventDefault();
+      send({ type: "key", key: event.shiftKey && event.key === "Enter" ? "Shift+Enter" : event.key });
+    } else if (event.currentTarget === screen && [...event.key].length === 1) {
+      event.preventDefault();
+      send({ type: "text", text: event.key });
+    }
+  }
+  screen.addEventListener("keydown", keydown);
+  text.addEventListener("keydown", keydown);
+  function focusResult(result) {
+    if (domain === "Mac" && result?.clickId === clickId && result.editable === false && typing()) text.blur();
   }
 
   function reset() {
@@ -185,7 +243,8 @@ export function createViewer(root, send, tr, painted) {
     screen.classList.remove("virtual");
     fullscreen.exit();
     pixels.textContent = "";
-    form.hidden = true;
+    ++clickId;
+    keyboard.hidden = text.hidden = true;
     root.style.removeProperty("--aspect");
     cancelMove();
     enabled = composing = interactiveTab = false;
@@ -207,7 +266,7 @@ export function createViewer(root, send, tr, painted) {
       screen.classList.toggle("virtual", domain === "Mac");
       enabled = !watching;
       screen.tabIndex = watching ? -1 : 0;
-      form.hidden = watching;
+      keyboard.hidden = text.hidden = watching;
       refresh();
     }
     interactiveTab = data.target === "Share" && ["chatgpt.com", "Mac"].includes(domain);
@@ -216,5 +275,5 @@ export function createViewer(root, send, tr, painted) {
   }
 
   refresh();
-  return { frame, reset, refresh };
+  return { frame, reset, refresh, focusResult };
 }

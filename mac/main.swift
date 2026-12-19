@@ -207,19 +207,19 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
             let mode = body["status"] as? String
             if pending != request || mode != "pending" { permissionTimer?.invalidate() }
             pending = mode == "pending" ? request : ""
-            if approved != request || mode == "idle" { backgroundAllowed = false; approved = ""; preview.setPointer(nil) }
+            if approved != request || mode == "idle" { destination?.clearEditor(); backgroundAllowed = false; approved = ""; preview.setPointer(nil) }
             if mode == "idle" {
                 menu.button?.title = "■ 停止共享"
                 menu.button?.toolTip = nil
             }
             if !pending.isEmpty {
-                status.stringValue = "访客申请加入 · 后台模式允许切换应用后继续点击和滚动"
+                status.stringValue = "访客申请加入 · 后台模式允许点击、滚动和向选中的普通输入框写入文字"
                 buttons([("仅观看", #selector(watch)), ("前台操作", #selector(allow)), ("允许后台操作", #selector(allowBackground)), ("拒绝", #selector(deny)), ("停止共享", #selector(stop))])
                 NSApp.requestUserAttention(.informationalRequest)
                 window.makeKeyAndOrderFront(nil)
             } else {
                 status.stringValue = mode == "idle" ? (lastClick.map { "访客已离开 · " + $0 } ?? "等待访客 · 复制邀请发给朋友") :
-                    approved.isEmpty ? "共享中 · 仅观看" : (backgroundAllowed ? "已授权 · 后台可点击和滚动，键盘仅限前台" : "已授权 · 切换应用暂停操作")
+                    approved.isEmpty ? "共享中 · 仅观看" : (backgroundAllowed ? "已授权 · 后台可点击、滚动和输入文字，回车限前台" : "已授权 · 切换应用暂停操作")
                 buttons([("复制邀请", #selector(copyInvite)), ("停止共享", #selector(stop))])
             }
         case "input":
@@ -237,6 +237,14 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
             }
             if let point { preview.setPointer(point) }
             let result = destination?.apply(event, background: backgroundAllowed) ?? .window
+            if click, let clickID = event["clickId"] as? Int {
+                let epoch = session
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                    guard let self, self.session == epoch, self.approved == request else { return }
+                    let editable = result == .delivered && self.destination?.acceptsTyping() == true
+                    self.invoke("macRoom.focus(request, clickID, editable)", ["request": request, "clickID": clickID, "editable": editable])
+                }
+            }
             if click, let point { preview.setPointer(point, click: result == .delivered) }
             if !moving {
                 feedbackUntil = now + 5

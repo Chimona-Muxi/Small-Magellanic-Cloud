@@ -39,7 +39,12 @@ Task { @MainActor in
       print("missing target", matches.count)
       exit(3)
     }
-    input.pinWindow()
+    // The WindowServer moves windows during the Space transition.
+    for _ in 0..<30 {
+      if input.pinWindow() { break }
+      try await Task.sleep(nanoseconds: 100_000_000)
+    }
+    guard input.pinWindow() else { print("Window still moving"); exit(7) }
     capture.send = { _, data, done in
       print("FRAME", data)
       done()
@@ -68,13 +73,19 @@ Task { @MainActor in
         else { continue }
         guard
           let msg = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-          let kind = msg["type"] as? String, ["click", "wheel"].contains(kind)
+          let kind = msg["type"] as? String, ["click", "wheel", "text", "key"].contains(kind)
         else { return }
-        guard input.apply(msg, background: true) == .delivered else {
-          print("Rejected", kind)
+        let result = input.apply(msg, background: true)
+        guard result == .delivered else {
+          print("Rejected", kind, result)
           exit(6)
         }
-        print("Background", kind)
+        if kind == "text" {
+          for char in ["a", "b", "c"] {
+            guard input.apply(["type": "text", "text": char], background: true) == .delivered else { exit(8) }
+          }
+        }
+        print("Background", kind, input.acceptsTyping())
         break
 
       }

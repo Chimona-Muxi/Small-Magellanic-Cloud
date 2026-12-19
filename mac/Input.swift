@@ -133,6 +133,111 @@ func windowMouse(_ kind: NSEvent.EventType, id: CGWindowID, rect: CGRect, point:
 // Keep the original window object, never search other apps by title or position.
 final class WindowInput {
     private var pinned: AXUIElement?
+    private var editor: AXUIElement?
+
+    func clearEditor() { editor = nil }
+
+    private func editable(_ field: AXUIElement, in window: AXUIElement) -> Bool {
+        var owner: pid_t = 0
+        var writable = DarwinBoolean(false)
+        return AXUIElementGetPid(field, &owner) == .success && owner == pid &&
+            [kAXTextFieldRole, kAXTextAreaRole].contains(attribute(field, kAXRoleAttribute) as? String ?? "") &&
+            attribute(field, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole &&
+            attribute(field, kAXEnabledAttribute) as? Bool != false && belongsToWindow(field, window) &&
+            AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &writable) == .success &&
+            writable.boolValue
+    }
+
+    private func editorAt(_ hit: AXUIElement, window: AXUIElement) -> AXUIElement? {
+        var current = hit
+        for _ in 0..<16 {
+            if CFEqual(current, window) || attribute(current, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole { break }
+            if editable(current, in: window) { return current }
+            guard let parent = element(current, kAXParentAttribute) else { break }
+            current = parent
+        }
+        return nil
+    }
+
+    // A delayed reply may dismiss the guest keyboard, but cannot change focus.
+    func acceptsTyping() -> Bool {
+        guard let editor else { return false }
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid { return true }
+        let app = AXUIElementCreateApplication(pid)
+        guard let focused = element(app, kAXFocusedUIElementAttribute) else { return false }
+        return CFEqual(editor, focused)
+    }
+
+    // Chromium acknowledges AXSelectedText but may leave the DOM unchanged.
+    // Replace only the current selection in the clicked editor.
+    private func replaceSelection(_ text: String, in field: AXUIElement, backward: Bool = false) -> InputResult {
+        guard let value = attribute(field, kAXValueAttribute) as? NSString, value.length <= 262144,
+              let selected = attribute(field, kAXSelectedTextRangeAttribute),
+              CFGetTypeID(selected) == AXValueGetTypeID() else { return .unsupported }
+        var range = CFRange()
+        guard AXValueGetValue(selected as! AXValue, .cfRange, &range),
+              range.location >= 0, range.location <= value.length,
+              range.length >= 0, range.length <= value.length - range.location else { return .unsupported }
+        if backward && range.length == 0 {
+            if range.location == 0 { return .delivered }
+            let last = value.rangeOfComposedCharacterSequence(at: range.location - 1)
+            guard NSMaxRange(last) == range.location else { return .unsupported }
+            range = CFRange(location: last.location, length: last.length)
+        }
+        let replacement = value.replacingCharacters(in: NSRange(location: range.location, length: range.length), with: text)
+        var caret = CFRange(location: range.location + text.utf16.count, length: 0)
+        guard let position = AXValueCreate(.cfRange, &caret),
+              AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, replacement as CFString) == .success,
+              AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, position) == .success else { return .unsupported }
+        // The renderer updates its AX cache asynchronously. Don't base the
+        // next character on the value from before this write.
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.065
+        repeat {
+            if attribute(field, kAXValueAttribute) as? String == replacement,
+               let updated = attribute(field, kAXSelectedTextRangeAttribute),
+               CFGetTypeID(updated) == AXValueGetTypeID(),
+               AXValueGetValue(updated as! AXValue, .cfRange, &range),
+               range.location == caret.location && range.length == 0 { return .delivered }
+            Thread.sleep(forTimeInterval: 0.002)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        clearEditor()
+        return .unsupported
+    }
+
+    private func insert(_ text: String, into field: AXUIElement) -> InputResult {
+        guard !text.isEmpty, text.utf8.count <= 16384 else { return .unsupported }
+        if attribute(field, "ChromeAXNodeId") != nil { return replaceSelection(text, in: field) }
+        return AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success ? .delivered : .unsupported
+    }
+
+    // Background input is field-specific. Never send a keyboard event to the
+    // process or change the system clipboard when another app is in front.
+    private func backgroundText(_ event: [String: Any], rect: CGRect) -> InputResult {
+        guard let window = pinned, let editor, matches(window, rect: rect),
+              ordinaryWindow(window), attribute(window, kAXMinimizedAttribute) as? Bool == false,
+              NSRunningApplication(processIdentifier: pid)?.isHidden == false,
+              editable(editor, in: window), let box = frameOf(editor), box.intersects(rect) else { return .field }
+        if event["type"] as? String == "text", let text = event["text"] as? String {
+            return insert(text, into: editor)
+        }
+        guard event["key"] as? String == "Backspace" else { return .background }
+        if attribute(editor, "ChromeAXNodeId") != nil { return replaceSelection("", in: editor, backward: true) }
+        guard let selection = attribute(editor, kAXSelectedTextRangeAttribute),
+              CFGetTypeID(selection) == AXValueGetTypeID() else { return .unsupported }
+        var range = CFRange()
+        guard AXValueGetValue(selection as! AXValue, .cfRange, &range) else { return .unsupported }
+        if range.length == 0 {
+            guard range.location > 0, let value = attribute(editor, kAXValueAttribute) as? NSString,
+                  range.location <= value.length else { return .unsupported }
+            let cluster = value.rangeOfComposedCharacterSequence(at: range.location - 1)
+            guard NSMaxRange(cluster) == range.location else { return .unsupported }
+            range = CFRange(location: cluster.location, length: cluster.length)
+            guard let target = AXValueCreate(.cfRange, &range),
+                  AXUIElementSetAttributeValue(editor, kAXSelectedTextRangeAttribute as CFString, target) == .success else { return .unsupported }
+        }
+        return AXUIElementSetAttributeValue(editor, kAXSelectedTextAttribute as CFString, "" as CFString) == .success ? .delivered : .unsupported
+    }
+
     #if SPACE_TEST
     init(testID: CGWindowID, size: CGSize) {
         id = testID
@@ -141,20 +246,21 @@ final class WindowInput {
     }
     #endif
 
-    func pinWindow() {
+    @discardableResult func pinWindow() -> Bool {
         guard AXIsProcessTrusted(), let list = visibleWindows(),
-              let rect = sharedBounds(in: list, id: id, pid: pid) else { return }
+              let rect = sharedBounds(in: list, id: id, pid: pid) else { return false }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.12)
-        guard let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { return }
+        guard let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { return false }
         let matching = windows.filter { matches($0, rect: rect) }
-        guard matching.count == 1, ordinaryWindow(matching[0]) else { return }
+        guard matching.count == 1, ordinaryWindow(matching[0]) else { return false }
         pinned = matching[0]
         // WebKit creates the accessibility subtree lazily on first access.
         let children = attribute(matching[0], kAXChildrenAttribute) as? [AXUIElement] ?? []
         for child in children.prefix(16) where attribute(child, kAXRoleAttribute) as? String == kAXGroupRole {
             _ = attribute(child, kAXChildrenAttribute)
         }
+        return true
     }
 
     let id: CGWindowID
@@ -220,19 +326,21 @@ final class WindowInput {
     }
 
     func apply(_ event: [String: Any], background: Bool = false) -> InputResult {
+        if event["type"] as? String == "click" { clearEditor() }
         guard AXIsProcessTrusted() else { return .permission }
         let active = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
         guard active || background else { return .background }
         guard let type = event["type"] as? String else { return .unsupported }
         let keyboard = type == "text" || type == "key"
-        if keyboard && !active { return .background }
+        if keyboard && !active && (!background || editor == nil) { return .background }
         guard let list = visibleWindows() else { return .unavailable }
-        let crossSpace = background && !keyboard
+        let crossSpace = background && (!keyboard || !active)
         guard let (rect, elsewhere) = locate(list, allowOtherSpace: crossSpace) else { return .window }
         guard abs(rect.width - size.width) < 2, abs(rect.height - size.height) < 2 else { return .resized }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.12)
         if keyboard {
+            if !active { return backgroundText(event, rect: rect) }
             // Keyboard input has no hit point, so require the front window too.
             let front = list.first { $0[kCGWindowOwnerPID as String] as? Int32 == pid &&
                 $0[kCGWindowLayer as String] as? Int == 0 && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 }
@@ -240,15 +348,12 @@ final class WindowInput {
             guard let focused = element(app, kAXFocusedWindowAttribute), matches(focused, rect: rect) else { return .focus }
             guard ordinaryWindow(focused) else { return .dialog }
             guard let field = element(app, kAXFocusedUIElementAttribute),
-                  belongsToWindow(field, focused),
-                  let role = attribute(field, kAXRoleAttribute) as? String,
-                  [kAXTextAreaRole, kAXTextFieldRole].contains(role),
-                  attribute(field, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else { return .field }
-            if type == "text", let text = event["text"] as? String, text.utf8.count <= 16384 {
-                return AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success ? .delivered : .unsupported
+                  let editor, CFEqual(editor, field), editable(field, in: focused) else { return .field }
+            if type == "text", let text = event["text"] as? String {
+                return insert(text, into: field)
             }
             guard type == "key", let key = event["key"] as? String,
-                  let code = ["Enter": 36, "Backspace": 51, "Shift+Enter": 36][key] else { return .unsupported }
+                  let code = ["Enter": 36, "Backspace": 51, "Shift+Enter": 36, "Delete": 117, "ArrowLeft": 123, "ArrowRight": 124, "ArrowUp": 126, "ArrowDown": 125][key] else { return .unsupported }
             for down in [true, false] {
                 let keyEvent = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down)
                 keyEvent?.flags = key == "Shift+Enter" ? .maskShift : []
@@ -317,6 +422,15 @@ final class WindowInput {
               let (latest, otherSpace) = locate(current, allowOtherSpace: crossSpace),
               latest == rect, otherSpace == elsewhere else { return .changed }
         guard unobstructed(current) else { return .covered }
+        if type == "click" {
+            editor = editorAt(hit, window: window)
+            if behind, let editor {
+                if attribute(editor, "ChromeAXNodeId") != nil {
+                    _ = AXUIElementPerformAction(editor, kAXPressAction as CFString)
+                }
+                return .delivered
+            }
+        }
         if type == "click", let role = attribute(hit, kAXRoleAttribute) as? String,
            ([kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole].contains(role) || (behind && ["AXLink", kAXPopUpButtonRole].contains(role))) {
             // Do not retry a timed-out action as a second click.

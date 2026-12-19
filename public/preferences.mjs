@@ -1216,6 +1216,7 @@ const copy = {
   "remote.active": {"zh-CN": "已连接", "zh-TW": "已連線", "en": "Connected", "fr": "Connecté", "ja": "接続済み", "ko": "연결됨", "ru": "Подключено"},
   "remote.invalid": {"zh-CN": "请检查房间名、密钥及房间数量，名称不能重复。", "zh-TW": "請檢查房間名、金鑰及房間數量，名稱不可重複。", "en": "Check the room name, key and room limit. Names must be unique.", "fr": "Vérifiez le nom unique, la clé et le nombre de salles.", "ja": "ルーム名、キー、室数と名前の重複を確認してください。", "ko": "방 이름, 키, 방 개수와 중복 여부를 확인하세요.", "ru": "Проверьте уникальность имени, ключ и лимит комнат."},
   "remote.failed": {"zh-CN": "无法加载网站，请检查 Mac 网络或换用测试页。", "zh-TW": "無法載入網站，請檢查 Mac 網路或使用測試頁。", "en": "Site unavailable. Check the Mac connection or try the test page.", "fr": "Site indisponible. Vérifiez le réseau ou essayez le test.", "ja": "サイトに接続できません。テストページをお試しください。", "ko": "연결 실패. 네트워크를 확인하거나 테스트 페이지를 사용하세요.", "ru": "Сайт недоступен. Проверьте сеть или выберите тест."},
+  "remote.directInput": {"zh-CN":"直接输入到共享窗口","zh-TW":"直接輸入到共享視窗","en":"Type directly in the shared window","fr":"Saisir dans la fenêtre partagée","ja":"共有ウィンドウに直接入力","ko":"공유 창에 바로 입력","ru":"Ввод в общем окне"},
   "remote.text": {"zh-CN": "输入文字", "zh-TW": "輸入文字", "en": "Enter text", "fr": "Saisir du texte", "ja": "テキストを入力", "ko": "텍스트 입력", "ru": "Введите текст"},
   "remote.insert": {"zh-CN": "插入文字", "zh-TW": "插入文字", "en": "Insert text", "fr": "Insérer", "ja": "挿入", "ko": "삽입", "ru": "Вставить"},
   "remote.leave": {"zh-CN": "断开连接", "zh-TW": "中斷連線", "en": "Disconnect", "fr": "Déconnexion", "ja": "切断", "ko": "연결 종료", "ru": "Отключиться"},
