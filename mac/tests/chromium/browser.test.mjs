@@ -155,5 +155,18 @@ test(sibling ? "Chromium pinned editor with another window in front" : "Chromium
     await page.waitForFunction(value => document.querySelector("textarea").value === value, expected, { timeout: 3000 });
     assert.equal(await page.inputValue("textarea"), { click: "", text: "中文🙂abc", key: "中文🙂ab" }[kind]);
   }
+  if (sibling) {
+    await admin.evaluate(() => macEvents.length = 0);
+    await guest.keyboard.press("Enter");
+    await guest.keyboard.insertText("我");
+    await guest.keyboard.insertText("现在");
+    await admin.waitForFunction(() => macEvents.filter(m => m.event?.type === "text").length === 3, null, {timeout: 3000});
+    const messages = await admin.evaluate(() => macEvents.filter(m => m.event?.type === "text").map(m => m.event));
+    assert.deepEqual(messages.map(e => e.text), ["\n","我","现在"]);
+    for (const msg of messages) proc.stdin.write(JSON.stringify(msg) + "\n");
+    await guest.waitForTimeout(700);
+    assert.equal((await page.locator("[contenteditable]").innerText()).trimEnd(), "hell\n我现在");
+    assert.equal(await other.inputValue("textarea"), "");
+  }
   await admin.evaluate(() => macRoom.stop());
 });

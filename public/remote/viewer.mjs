@@ -242,13 +242,18 @@ export function createViewer(root, send, tr, painted) {
       clearInput();
     } else commit();
   });
+  function sendKey(key) {
+    // Insert a literal line break. A process-level Return can submit a draft.
+    if (key === "Enter" || key === "Shift+Enter") send({ type: "text", text: "\n" });
+    else send({ type: "key", key });
+  }
   text.addEventListener("beforeinput", e => {
     if (!typing() || composing || e.isComposing || !e.cancelable) return;
     const key = { deleteContentBackward: "Backspace", deleteContentForward: "Delete",
       insertLineBreak: "Enter", insertParagraph: "Enter" }[e.inputType];
     if (key) {
       e.preventDefault();
-      send({ type: "key", key });
+      sendKey(key);
     }
   });
   function keydown(event) {
@@ -256,7 +261,7 @@ export function createViewer(root, send, tr, painted) {
         event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return;
     if (navigationKeys.has(event.key)) {
       event.preventDefault();
-      send({ type: "key", key: event.shiftKey && event.key === "Enter" ? "Shift+Enter" : event.key });
+      sendKey(event.key);
     } else if (event.currentTarget === screen && [...event.key].length === 1) {
       event.preventDefault();
       send({ type: "text", text: event.key });

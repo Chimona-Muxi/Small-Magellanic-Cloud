@@ -361,8 +361,8 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await ime.send("Input.imeSetComposition", { text: "nihao", selectionStart: 5, selectionEnd: 5 });
   await ime.send("Input.insertText", { text: "你好🙂" });
   await mobile.keyboard.press("Enter");
-  await admin.waitForFunction(() => macEvents.some(m => m.event?.key === "Enter"));
-  assert.deepEqual(await admin.evaluate(() => macEvents.filter(m => m.event?.type === "text").map(m => m.event.text)), ["你好🙂"]);
+  await admin.waitForFunction(() => macEvents.some(m => m.event?.text === "\n"));
+  assert.deepEqual(await admin.evaluate(() => macEvents.filter(m => m.event?.type === "text").map(m => m.event.text)), ["你好🙂", "\n"]);
   // Rejoin without video negotiation to exercise encrypted snapshot input.
   await mobile.click("#leave");
   await admin.waitForFunction(() => macEvents.filter(e => e.state === "room").at(-1)?.status === "idle");

@@ -35,10 +35,18 @@ for (const touch of [false, true]) test("WebKit direct input " + (touch ? "touch
   assert.equal(await page.evaluate(() => document.activeElement.id), "text");
   await page.keyboard.type("hello");
   await page.keyboard.insertText("中文");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+Enter");
+  await page.evaluate(() => {
+    for (const inputType of ["insertLineBreak", "insertParagraph"])
+      document.activeElement.dispatchEvent(new InputEvent("beforeinput", {inputType, cancelable:true}));
+  });
+  await page.keyboard.insertText("第二行");
   await page.keyboard.press("Backspace");
   const input = await page.evaluate(() => received);
   assert.equal(input.filter(e => e.type === "click").length, 1);
-  assert.equal(input.filter(e => e.type === "text").map(e => e.text).join(""), "hello中文");
+  assert.equal(input.filter(e => e.type === "text").map(e => e.text).join(""), "hello中文\n\n\n\n第二行");
+  assert.deepEqual(input.filter(e => e.type === "key").map(e => e.key), ["Backspace"]);
   assert.equal(input.at(-1).key, "Backspace");
   await click();
   await page.evaluate(() => viewerTest.focusResult({ clickId: 1, editable: false }));
