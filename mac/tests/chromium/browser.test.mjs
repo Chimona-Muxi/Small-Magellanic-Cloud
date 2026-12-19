@@ -60,6 +60,22 @@ test(sibling ? "Chromium pinned editor with another window in front" : "Chromium
       '<textarea style="position:fixed;left:5%;top:82%;width:30%;height:15%"></textarea>'}
     <main>${Array.from({ length: 90 }, (_, i) => "<section>Test row " + i + "</section>").join("")}</main>`);
   await page.evaluate(() => document.querySelector("main").scrollTop = 2000);
+  if (sibling) await page.evaluate(() => {
+    // Normalize the empty paragraph and rebuild the selection after an edit,
+    // as a controlled rich editor can do after updating its document.
+    const editor = document.querySelector("[contenteditable]");
+    editor.style.whiteSpace = "pre-wrap";
+    new MutationObserver(() => {
+      const value = editor.innerText;
+      if (value.startsWith("第一段") && !editor.dataset.normalized) {
+        editor.dataset.normalized = "yes";
+        editor.textContent = value.replace(/\n$/, "");
+        getSelection().collapse(editor, 0);
+      } else if (value.startsWith("第一段第二段hell\n")) {
+        setTimeout(() => getSelection().collapse(editor, 0), 25);
+      }
+    }).observe(editor, {childList:true, subtree:true, characterData:true});
+  });
   await page.waitForTimeout(3000);
   const proc = spawn("mac/build/chromium-test", [tag], { stdio: ["pipe", "pipe", "inherit"] });
   t.after(() => proc.stdin.end());
@@ -132,11 +148,20 @@ test(sibling ? "Chromium pinned editor with another window in front" : "Chromium
       await other.waitForFunction(() => document.hasFocus());
     }
     if (kind === "text" && sibling) {
+      for (const [part, expected] of [["第一段", "第一段"], ["第二段", "第一段第二段"]]) {
+        await guest.keyboard.insertText(part);
+        const event = await admin.waitForFunction(k => macEvents.find(m => m.event?.text === k)?.event, part, {timeout: 3000});
+        proc.stdin.write(JSON.stringify(await event.jsonValue()) + "\n");
+        await guest.waitForTimeout(350);
+        assert.equal((await page.locator("[contenteditable]").innerText()).trimEnd(), expected);
+      }
+      await admin.evaluate(() => macEvents.length = 0);
+      assert.equal(await page.locator("[contenteditable]").getAttribute("data-normalized"), "yes");
       await guest.keyboard.type("hello");
       await admin.waitForFunction(() => macEvents.filter(m => m.event?.type === "text").length === 5);
       const letters = await admin.evaluate(() => macEvents.filter(m => m.event?.type === "text").map(m => m.event));
       for (const letter of letters) proc.stdin.write(JSON.stringify(letter) + "\n");
-      await page.waitForFunction(() => document.querySelector("[contenteditable]").textContent === "hello", null, { timeout: 3000 });
+      await page.waitForFunction(() => document.querySelector("[contenteditable]").textContent === "第一段第二段hello", null, { timeout: 3000 });
       assert.equal(await other.inputValue("textarea"), "");
       continue;
     }
@@ -147,7 +172,7 @@ test(sibling ? "Chromium pinned editor with another window in front" : "Chromium
     proc.stdin.write(JSON.stringify(await event.jsonValue()) + "\n");
     await guest.waitForTimeout(2000);
     if (sibling) {
-      assert.equal(await page.locator("[contenteditable]").textContent(), {click:"",text:"hello",key:"hell"}[kind]);
+      assert.equal(await page.locator("[contenteditable]").textContent(), {click:"",text:"第一段第二段hello",key:"第一段第二段hell"}[kind]);
       if (other) assert.equal(await other.inputValue("textarea"), "");
       continue;
     }
@@ -163,9 +188,23 @@ test(sibling ? "Chromium pinned editor with another window in front" : "Chromium
     await admin.waitForFunction(() => macEvents.filter(m => m.event?.type === "text").length === 3, null, {timeout: 3000});
     const messages = await admin.evaluate(() => macEvents.filter(m => m.event?.type === "text").map(m => m.event));
     assert.deepEqual(messages.map(e => e.text), ["\n","我","现在"]);
-    for (const msg of messages) proc.stdin.write(JSON.stringify(msg) + "\n");
+    for (const msg of messages) {
+      proc.stdin.write(JSON.stringify(msg) + "\n");
+      await guest.waitForTimeout(350);
+    }
     await guest.waitForTimeout(700);
-    assert.equal((await page.locator("[contenteditable]").innerText()).trimEnd(), "hell\n我现在");
+    assert.equal((await page.locator("[contenteditable]").innerText()).trimEnd(), "第一段第二段hell\n我现在");
+    // Type again between the renderer's asynchronous redraw and the next frame.
+    await admin.evaluate(() => macEvents.length = 0);
+    await guest.keyboard.press("Enter");
+    await guest.keyboard.insertText("新一行🙂");
+    await admin.waitForFunction(() => macEvents.filter(m => m.event?.type === "text").length === 2, null, {timeout: 3000});
+    const fast = await admin.evaluate(() => macEvents.filter(m => m.event?.type === "text").map(m => m.event));
+    proc.stdin.write(JSON.stringify(fast[0]) + "\n");
+    await guest.waitForTimeout(60);
+    proc.stdin.write(JSON.stringify(fast[1]) + "\n");
+    await guest.waitForTimeout(350);
+    assert.equal((await page.locator("[contenteditable]").innerText()).trimEnd(), "第一段第二段hell\n我现在\n新一行🙂");
     assert.equal(await other.inputValue("textarea"), "");
   }
   await admin.evaluate(() => macRoom.stop());

@@ -137,7 +137,15 @@ final class WindowInput {
 
     private var pendingHit: (window: AXUIElement, point: CGPoint, rect: CGRect, until: TimeInterval)?
 
-    func clearEditor() { editor = nil; pendingHit = nil }
+    private var editRevision = 0
+    private var recentCaret: (field: AXUIElement, offset: Int, until: TimeInterval, matches: () -> Bool)?
+
+    func clearEditor() {
+        editRevision &+= 1
+        recentCaret = nil
+        editor = nil
+        pendingHit = nil
+    }
 
     // A placeholder may disappear and focus the underlying rich editor only
     // after mouseUp. Never adopt an arbitrary focused field or another window.
@@ -198,6 +206,14 @@ final class WindowInput {
         guard AXValueGetValue(selected as! AXValue, .cfRange, &range),
               range.location >= 0, range.location <= value.length,
               range.length >= 0, range.length <= value.length - range.location else { return .unsupported }
+        // A second packet can arrive before the delayed caret check. Reuse
+        // only the last acknowledged insertion point on the unchanged draft.
+        if let recent = recentCaret, range.location == 0, range.length == 0,
+           ProcessInfo.processInfo.systemUptime < recent.until,
+           CFEqual(recent.field, field), recent.offset <= value.length, recent.matches() {
+            range.location = recent.offset
+        }
+        recentCaret = nil
         if backward && range.length == 0 {
             if range.location == 0 { return .delivered }
             let last = value.rangeOfComposedCharacterSequence(at: range.location - 1)
@@ -208,26 +224,64 @@ final class WindowInput {
         var caret = CFRange(location: range.location + text.utf16.count, length: 0)
         guard let position = AXValueCreate(.cfRange, &caret),
               AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, replacement as CFString) == .success else { return .unsupported }
-        // The renderer updates its AX cache asynchronously. Don't base the
-        // next character on the value from before this write.
-        let deadline = ProcessInfo.processInfo.systemUptime + 0.12
-        var positioned = false
+        // Empty rich paragraphs may report <br> as an extra LF. After a
+        // redraw that marker can disappear or reappear. Never strip a line
+        // break inside the draft or one required to reach the new caret.
+        editRevision &+= 1
+        let revision = editRevision
+        let offset = caret.location
+        let suffix = replacement.utf16.count - offset
+        let withoutMarker = suffix == 1 && replacement.hasSuffix("\n") ? String(replacement.dropLast()) : nil
+        // Do not mistake the pre-edit value for a normalized readback when
+        // deleting the final line break.
+        let withMarker = suffix == 0 && !backward ? replacement + "\n" : nil
+        func matchesDraft() -> Bool {
+            guard let current = attribute(field, kAXValueAttribute) as? String else { return false }
+            if current == replacement { return true }
+            guard current != (value as String) else { return false }
+            return current == withoutMarker || current == withMarker
+        }
+        func selection() -> CFRange? {
+            var current = CFRange()
+            guard let selected = attribute(field, kAXSelectedTextRangeAttribute),
+                  CFGetTypeID(selected) == AXValueGetTypeID(),
+                  AXValueGetValue(selected as! AXValue, .cfRange, &current) else { return nil }
+            return current
+        }
+        func placeCaret() {
+            _ = AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, position)
+        }
+
+        // Set the value only once. Wait for the renderer, then retry only
+        // caret placement if it reset to zero while rebuilding the paragraph.
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.18
+        var nextAttempt = 0.0
         repeat {
-            let updatedValue = attribute(field, kAXValueAttribute) as? String
-            // A rich editor may still expose the old paragraph when the write
-            // returns. Setting the selection then clamps the caret to zero.
-            if !positioned && updatedValue == replacement {
-                guard AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, position) == .success else {
-                    clearEditor()
-                    return .unsupported
+            let now = ProcessInfo.processInfo.systemUptime
+            if matchesDraft(), let current = selection() {
+                if current.location == offset && current.length == 0 {
+                    // Some editors replace the DOM after acknowledging the
+                    // selection. A new click, edit or revoked grant cancels this.
+                    if offset > 0 {
+                        recentCaret = (field, offset, now + 0.18, matchesDraft)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                            guard let self, self.editRevision == revision else { return }
+                            defer { self.recentCaret = nil }
+                            guard ProcessInfo.processInfo.systemUptime < now + 0.18,
+                                  let editor = self.editor, CFEqual(editor, field),
+                                  let window = self.pinned, ordinaryWindow(window),
+                                  self.editable(editor, in: window), matchesDraft(),
+                                  let moved = selection(), moved.location == 0, moved.length == 0 else { return }
+                            placeCaret()
+                        }
+                    }
+                    return .delivered
                 }
-                positioned = true
+                if now >= nextAttempt && (nextAttempt == 0 || (current.location == 0 && current.length == 0)) {
+                    placeCaret()
+                    nextAttempt = now + 0.025
+                }
             }
-            if positioned, updatedValue == replacement,
-               let updated = attribute(field, kAXSelectedTextRangeAttribute),
-               CFGetTypeID(updated) == AXValueGetTypeID(),
-               AXValueGetValue(updated as! AXValue, .cfRange, &range),
-               range.location == caret.location && range.length == 0 { return .delivered }
             Thread.sleep(forTimeInterval: 0.002)
         } while ProcessInfo.processInfo.systemUptime < deadline
         clearEditor()
@@ -397,6 +451,8 @@ final class WindowInput {
             }
             guard type == "key", let key = event["key"] as? String,
                   let code = ["Enter": 36, "Backspace": 51, "Shift+Enter": 36, "Delete": 117, "ArrowLeft": 123, "ArrowRight": 124, "ArrowUp": 126, "ArrowDown": 125][key] else { return .unsupported }
+            editRevision &+= 1
+            recentCaret = nil
             for down in [true, false] {
                 let keyEvent = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down)
                 keyEvent?.flags = key == "Shift+Enter" ? .maskShift : []
