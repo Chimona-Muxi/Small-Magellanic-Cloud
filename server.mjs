@@ -1,3 +1,4 @@
+import { relayRequest } from "./dot-relay.mjs";
 import { remoteHandler } from "./remote.mjs";
 import { createTransfers } from "./transfers.mjs";
 import { createServer } from "node:http";
@@ -2312,6 +2313,20 @@ async function handlePrivateApi(req, res, url) {
         error: safePrivateBackupError(error),
         backup: publicPrivateBackupStatus()
       });
+    }
+    return true;
+  }
+
+  if (route === "/api/private/dot-relay") {
+    if (!await requirePrivateSession(req, res)) return true;
+    if (req.method !== "POST" || !req.headers.origin || !req.headers["content-type"]?.startsWith("application/json")) {
+      privateJson(res, 403, { error: "Forbidden" });
+      return true;
+    }
+    try {
+      privateJson(res, 200, await relayRequest(await readBody(req)));
+    } catch {
+      privateJson(res, 502, { error: "连接失败，请检查部署地址、访问权限和执行记录" });
     }
     return true;
   }
