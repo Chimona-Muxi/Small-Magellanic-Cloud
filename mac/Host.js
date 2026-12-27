@@ -40,6 +40,28 @@ async function draw(image) {
   if (latest !== image) lastChange = performance.now();
   latest = image;
 }
+let fileRequest, receiveFiles, fileResult;
+async function readAttachments(session, request, signal) {
+  while (!closed && !signal.aborted) {
+    let file;
+    try {
+      file = await session.wait();
+      if (!file) continue;
+      const data = new Uint8Array(await (await file.receive(() => {})).arrayBuffer());
+      const name = file.name;
+      const content = base64(data);
+      await file.dismiss();
+      file = null;
+      if (closed || signal.aborted || currentRequest !== request) return;
+      notify({ state: "attachment", request, name, content });
+    } catch {
+      if (signal.aborted || closed) return;
+      await file?.dismiss().catch(() => {});
+      fileResult?.(request, false);
+      await delay(1500);
+    }
+  }
+}
 async function start() {
   if (!latest || host || closed) throw Error("unavailable");
   try { media = canvas.captureStream(30); } catch { /* Snapshot fallback */ }
@@ -50,22 +72,35 @@ async function start() {
   host = await startHost({
     api: transport(location.origin), targets: ["Share"],
     state(status) { notify({ state: status }); },
-    update({ rooms }) {
+    update({ rooms, transfer }) {
       const room = rooms[0];
       if (!room) return notify({ state: "ended" });
       currentRequest = room.request;
+      if (transfer && room.status === "active") receiveFiles?.(transfer);
       const url = new URL("/remote/", location.origin);
       url.hash = new URLSearchParams({ room: room.name, key: room.key }).toString();
       notify({ state: "room", status: room.status, request: room.request || "", invite: url.href });
     },
     async open(_, signal, control, reportFocus) {
       let focus;
-      onFocus = (id, clickId, editable) => {
+      onFocus = (id, clickId, editable, picker) => {
         if (!control || closed || signal.aborted || id !== request || !Number.isSafeInteger(clickId)) return;
-        focus = { clickId, editable };
+        focus = { clickId, editable, picker };
         reportFocus(focus);
       };
       const request = currentRequest;
+      const attachments = control && fileRequest === request && Boolean(request);
+      let listening = false;
+      receiveFiles = transfer => {
+        if (!attachments || listening || signal.aborted) return;
+        listening = true;
+        void readAttachments(fileSession(transport(location.origin), transfer, signal), request, signal);
+      };
+      fileResult = (id, ok) => {
+        if (!attachments || request !== id || signal.aborted || closed) return;
+        focus = { attachment: ok, receipt: randomId() };
+        reportFocus(focus);
+      };
       // Refresh a static canvas for receivers which attach after the first frame.
       const timer = setInterval(() => {
         if (performance.now() - lastChange < 150) return;
@@ -86,7 +121,7 @@ async function start() {
           const fps = Number.isFinite(stats.framesPerSecond) ? " · " + Math.round(stats.framesPerSecond) + " FPS" : "";
           report("WebRTC" + size + fps);
         },
-        stream: media, control, files: false,
+        stream: media, control, files: attachments,
         input(event) {
           if (!closed && control && !signal.aborted) notify({ state: "input", request, event });
         },
@@ -106,7 +141,11 @@ async function start() {
 globalThis.macRoom = {
   draw, start,
   focus: (...args) => onFocus?.(...args),
-  decide(type, request) { return host.command({ type, request }); },
+  attachment: (...args) => fileResult?.(...args),
+  decide(type, request, files = false) {
+    fileRequest = files && type === "interact" ? request : null;
+    return host.command({ type, request });
+  },
   stop() {
     closed = true;
     media?.getTracks().forEach(t => t.stop());

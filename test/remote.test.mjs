@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomBytes, scryptSync } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readInvite } from "../public/remote/client.mjs";
@@ -185,7 +185,12 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await page.locator("#result").filter({ hasText: "手机中文" }).waitFor({ timeout: 6000 });
   await mobile.tap("#viewer .expand");
   await mobile.waitForSelector("#viewer:not(.expanded)");
+  await mobile.reload();
+  await mobile.click("#returnGuest");
+  await admin.click('[data-action="approve"]');
+  await mobile.waitForSelector("#screen[src]");
   await mobile.click("#leave");
+  assert.equal(await mobile.isVisible("#returnGuest"), false);
   await admin.waitForSelector("#rooms .idle");
   await admin.click("#leaveHost");
   await admin.click("#openRoom");
@@ -200,6 +205,7 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   assert.equal(await host.contexts()[0].pages()[0].inputValue("#message"), "");
   await admin.click('[data-action="revoke"]');
   await mobile.getByText("Invitation revoked.").waitFor();
+  assert.equal(await mobile.isVisible("#returnGuest"), false);
   assert.equal(await mobile.getAttribute("#screen", "src"), null);
   await admin.click("#leaveHost");
   await admin.click("#openRoom");
@@ -318,7 +324,7 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
     await mobile.evaluate(() => { window.WebSocket = undefined; });
   }
   const macBridge = await readFile("mac/Host.js", "utf8");
-  const modules = await Promise.all(["channel", "live", "host"].map(name => readFile("public/remote/" + name + ".mjs", "utf8")));
+  const modules = await Promise.all(["channel", "live", "host", "file-limits", "files"].map(name => readFile("public/remote/" + name + ".mjs", "utf8")));
   await admin.evaluate(() => {
     window.macEvents = [];
     window.webkit = { messageHandlers: { room: { postMessage: m => window.macEvents.push(m) } } };
@@ -337,7 +343,7 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await visit(macInvite);
   await admin.waitForFunction(() => macEvents.some(e => e.status === "pending"));
   assert.equal(await mobile.isVisible("#viewer"), false);
-  await admin.evaluate(() => macRoom.decide("interact", macEvents.find(e => e.status === "pending").request));
+  await admin.evaluate(() => macRoom.decide("interact", macEvents.find(e => e.status === "pending").request, true));
   await mobile.waitForSelector("#viewer.streaming", { timeout: 15000 });
   assert.equal(await mobile.textContent("#domain"), "Mac");
   await admin.waitForFunction(() => macEvents.some(e => e.state === "video" && e.info.startsWith("WebRTC")));
@@ -355,14 +361,38 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await admin.evaluate(id => macRoom.focus(macEvents.find(m => m.status === "pending").request, id, false), lastClickId);
   await mobile.waitForFunction(() => document.activeElement.id !== "text");
   assert.equal(await mobile.locator("#viewer .keyboard").count(), 0);
+  await admin.evaluate(id => macRoom.focus(macEvents.find(m => m.status === "pending").request, id, false, true), lastClickId);
+  const choose = mobile.locator("#viewer .attachment-options button").first();
+  await choose.waitFor({ timeout: 5000 });
+  const [picker] = await Promise.all([mobile.waitForEvent("filechooser"), choose.tap()]);
+  const sample = Buffer.alloc(250000, 97);
+  await picker.setFiles({ name: "附件.txt", mimeType: "text/plain", buffer: sample });
+  await admin.waitForFunction(() => macEvents.some(e => e.state === "attachment"));
+  const fileEvent = await admin.evaluate(() => macEvents.find(e => e.state === "attachment"));
+  assert.equal(fileEvent.name, "附件.txt");
+  assert.ok(Buffer.from(fileEvent.content, "base64").equals(sample));
+  await admin.evaluate(request => macRoom.attachment(request, true), fileEvent.request);
+  await mobile.waitForFunction(() => /核对|Check/.test(document.querySelector("#viewer .file-tools [role=status]").textContent));
+  const folderPath = join(dir, "sample");
+  await mkdir(folderPath);
+  await writeFile(join(folderPath, "note.txt"), "folder contents");
+  await mobile.tap("#viewer .attach");
+  const [folderPicker] = await Promise.all([mobile.waitForEvent("filechooser"),
+    mobile.getByRole("button", { name: "Choose folder (ZIP)" }).tap()]);
+  await folderPicker.setFiles(folderPath);
+  await admin.waitForFunction(() => macEvents.some(e => e.state === "attachment" && e.name === "sample.zip"));
+  const archive = await admin.evaluate(() => macEvents.find(e => e.name === "sample.zip").content);
+  assert.ok(Buffer.from(archive, "base64").includes(Buffer.from("sample/note.txt")));
+  await admin.evaluate(request => macRoom.attachment(request, false), fileEvent.request);
+  await mobile.waitForFunction(() => document.querySelector("#viewer .file-tools [role=status]").textContent.includes("retry"));
   await mobile.tap("#screen");
   await mobile.waitForFunction(() => document.activeElement.id === "text");
   const ime = await mobile.context().newCDPSession(mobile);
   await ime.send("Input.imeSetComposition", { text: "nihao", selectionStart: 5, selectionEnd: 5 });
   await ime.send("Input.insertText", { text: "你好🙂" });
   await mobile.keyboard.press("Enter");
-  await admin.waitForFunction(() => macEvents.some(m => m.event?.text === "\n"));
-  assert.deepEqual(await admin.evaluate(() => macEvents.filter(m => m.event?.type === "text").map(m => m.event.text)), ["你好🙂", "\n"]);
+  await admin.waitForFunction(() => macEvents.some(m => m.event?.key === "Enter" && m.event.submit === true));
+  assert.deepEqual(await admin.evaluate(() => macEvents.filter(m => m.event?.type === "text").map(m => m.event.text)), ["你好🙂"]);
   // Rejoin without video negotiation to exercise encrypted snapshot input.
   await mobile.click("#leave");
   await admin.waitForFunction(() => macEvents.filter(e => e.state === "room").at(-1)?.status === "idle");
@@ -373,6 +403,7 @@ test("Mac approval, mobile invitation, reconnect, revocation, window preview and
   await mobile.waitForSelector("#screen:visible");
   await admin.waitForFunction(label => macEvents.some(e => e.state === "video" && e.info.includes(label)),
     httpOnly ? "截图传输" : "加密长连接");
+  assert.equal(await mobile.locator("#viewer .file-tools").count(), 0);
   // Count distinct decoded markers on animation ticks, not sent packets.
   await admin.evaluate(() => {
     const c = document.createElement("canvas");

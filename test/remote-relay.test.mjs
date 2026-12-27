@@ -69,7 +69,7 @@ test("short outages keep the room and nonce, with distinct errors for offline an
   await call("publish", { token, id, seq: 1, box: "before disconnect" });
   advance(26000);
   await assert.rejects(call("poll", { id, seq: 0 }), { message: "reconnecting" });
-  await assert.rejects(call("join", { id: randomId(), route }), { message: "offline" });
+  await assert.rejects(call("join", { id: randomId(), route }), { message: "reconnecting" });
   assert.equal((await call("sync", { token })).peers[0].nonce, nonce);
   await call("publish", { token, id, seq: 2, box: "after reconnect" });
   assert.equal((await call("poll", { id, seq: 1 })).box, "after reconnect");
@@ -79,6 +79,16 @@ test("short outages keep the room and nonce, with distinct errors for offline an
   advance(90000);
   await assert.rejects(call("sync", { token }), { message: "restart" });
   await assert.rejects(call("join", { id: randomId(), route: await digest("other") }), { message: "offline" });
+});
+
+test("a suspended guest can join again while the host keeps the invitation alive", async () => {
+  const { call, advance, id, token, route, nonce } = await room();
+  for (let i = 0; i < 5; i++) {
+    advance(18000);
+    await call("sync", { token });
+  }
+  await assert.rejects(call("poll", { id, seq: 0 }), { message: "interrupted" });
+  assert.notEqual((await call("join", { id: randomId(), route })).nonce, nonce);
 });
 
 test("disconnecting a long poll frees its waiter, while denial and departure permit a fresh visitor", async () => {

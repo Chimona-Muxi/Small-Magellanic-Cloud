@@ -8,7 +8,7 @@ xcrun swiftc -swift-version 5 -O -module-cache-path "$PWD/mac/build/swift-cache"
 cp mac/Info.plist "$app/Contents/"
 {
   echo '(() => {'
-  sed -E '/^import /d;s/^export //' public/remote/{channel,live,host}.mjs
+  sed -E '/^import /d;s/^export //' public/remote/{channel,live,host,file-limits,files}.mjs
   cat mac/Host.js
   echo '})();'
 } > "$app/Contents/Resources/Host.js"

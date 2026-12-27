@@ -56,7 +56,7 @@ test(sibling ? "Chromium pinned editor with another window in front" : "Chromium
     body{margin:0}button{position:fixed;left:5%;top:20%;width:30%;height:60%;font:40px system-ui}
     main{position:fixed;inset:0 0 0 40%;overflow:auto}section{font:40px system-ui;height:110px;border-top:2px solid}
     </style><button aria-haspopup="menu" onclick="this.innerText=Number(this.innerText)+1">0</button>
-    ${sibling ? '<div contenteditable="true" aria-multiline="true" style="position:fixed;left:5%;top:82%;width:30%;height:15%"><p><br></p></div><span style="position:fixed;left:5%;top:82%;width:30%;height:15%" onclick="this.previousElementSibling.focus();this.remove()">Placeholder</span>' :
+    ${sibling ? '<div role="group" aria-label="Composer" style="position:fixed;left:5%;top:82%;width:34%;height:15%"><div contenteditable="true" aria-multiline="true" style="position:fixed;left:5%;top:82%;width:30%;height:15%"><p><br></p></div><span style="position:fixed;left:5%;top:82%;width:30%;height:15%" onclick="this.previousElementSibling.focus();this.remove()">Placeholder</span><button aria-label="Send message" style="left:35%;top:83%;width:38px;height:38px" onclick="this.innerText=Number(this.innerText)+1">0</button></div>' :
       '<textarea style="position:fixed;left:5%;top:82%;width:30%;height:15%"></textarea>'}
     <main>${Array.from({ length: 90 }, (_, i) => "<section>Test row " + i + "</section>").join("")}</main>`);
   await page.evaluate(() => document.querySelector("main").scrollTop = 2000);
@@ -77,7 +77,9 @@ test(sibling ? "Chromium pinned editor with another window in front" : "Chromium
     }).observe(editor, {childList:true, subtree:true, characterData:true});
   });
   await page.waitForTimeout(3000);
+  await page.bringToFront();
   const proc = spawn("mac/build/chromium-test", [tag], { stdio: ["pipe", "pipe", "inherit"] });
+  proc.on("exit", code => t.diagnostic("Mac helper exit " + code));
   t.after(() => proc.stdin.end());
   let frame, ready = false;
   const { createInterface } = await import("node:readline");
@@ -91,7 +93,7 @@ test(sibling ? "Chromium pinned editor with another window in front" : "Chromium
   for (let i = 0; i < 80 && !(ready && frame) && proc.exitCode == null; i++) await page.waitForTimeout(100);
   assert.ok(ready && frame);
   const macBridge = await readFile("mac/Host.js", "utf8");
-  const modules = await Promise.all(["channel", "live", "host"].map(name => readFile("public/remote/" + name + ".mjs", "utf8")));
+  const modules = await Promise.all(["channel", "live", "host", "file-limits", "files"].map(name => readFile("public/remote/" + name + ".mjs", "utf8")));
   await admin.evaluate(() => {
     window.macEvents = [];
     window.webkit = { messageHandlers: { room: { postMessage: m => window.macEvents.push(m) } } };
@@ -134,7 +136,11 @@ test(sibling ? "Chromium pinned editor with another window in front" : "Chromium
   let other;
   for (const kind of ["click", "text", "key"]) {
     await admin.evaluate(() => macEvents.length = 0);
-    if (kind === "click") await guest.mouse.click(box.x + box.width * .2, box.y + box.height * .9);
+    if (kind === "click") {
+      await page.bringToFront();
+      await page.waitForFunction(() => document.hasFocus(), null, {timeout: 4000});
+      await guest.mouse.click(box.x + box.width * .2, box.y + box.height * .9);
+    }
     if (kind === "text" && sibling) {
       await guest.mouse.move(box.x + box.width * .72, box.y + box.height * .4);
       const move = await admin.waitForFunction(() => macEvents.find(m => m.event?.type === "move")?.event, null, { timeout: 3000 });
@@ -142,7 +148,11 @@ test(sibling ? "Chromium pinned editor with another window in front" : "Chromium
       const popup = page.waitForEvent("popup");
       await page.evaluate(() => { window.open("about:blank", "_blank", "popup,width=350,height=250,left=1300,top=100"); });
       other = await popup;
-      await other.setContent("<textarea autofocus></textarea>");
+      await other.setContent('<textarea readonly autofocus></textarea>');
+      await other.evaluate(() => {
+        window.enterCount = 0;
+        document.addEventListener("keydown", e => { if (e.key === "Enter") window.enterCount++; });
+      });
       await other.bringToFront();
       await other.locator("textarea").focus();
       await other.waitForFunction(() => document.hasFocus());
@@ -205,7 +215,10 @@ test(sibling ? "Chromium pinned editor with another window in front" : "Chromium
     proc.stdin.write(JSON.stringify(fast[1]) + "\n");
     await guest.waitForTimeout(350);
     assert.equal((await page.locator("[contenteditable]").innerText()).trimEnd(), "第一段第二段hell\n我现在\n新一行🙂");
+    proc.stdin.write(JSON.stringify({type:"key", key:"Enter", submit:true}) + "\n");
+    await page.waitForFunction(() => document.querySelector('[aria-label="Send message"]').innerText === "1", null, {timeout:3000});
     assert.equal(await other.inputValue("textarea"), "");
+    assert.equal(await other.evaluate(() => window.enterCount), 0);
   }
   await admin.evaluate(() => macRoom.stop());
 });

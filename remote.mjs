@@ -7,7 +7,7 @@ const token = () => randomBytes(32).toString("base64url");
 const idOK = value => typeof value === "string" && /^[\w-]{43}$/.test(value);
 const routeOK = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const positive = n => Number.isSafeInteger(n) && n > 0;
-const reasons = new Set(["denied", "expired", "revoked", "failed", "ended", "invalidKey", "noApproval"]);
+const reasons = new Set(["denied", "expired", "revoked", "failed", "ended", "interrupted", "invalidKey", "noApproval"]);
 const minute = 60000;
 const lease = 90000;
 const waitMs = 7000;
@@ -89,7 +89,7 @@ export function createRelay({ now = Date.now } = {}) {
     for (const peer of peers.values()) {
       for (const slot of peer.files || []) if (slot.file?.until <= now()) slot.file = null;
       if (!peer.host.routes.has(peer.route)) disconnect(peer, "expired");
-      else if (now() - peer.seen >= lease) disconnect(peer, "ended");
+      else if (now() - peer.seen >= lease) disconnect(peer, "interrupted");
     }
   }
 
@@ -116,7 +116,7 @@ export function createRelay({ now = Date.now } = {}) {
     if (prior || ended.has(id)) fail(ended.get(id)?.reason || "occupied", 409);
     const host = [...hosts.values()].find(h => h.routes.has(route));
     if (!host) fail(retired.get(route)?.reason || (hosts.size ? "invalidKey" : "offline"), 404);
-    if (now() - host.seen > 25000) fail("offline", 503);
+    if (now() - host.seen > 25000) fail("reconnecting", 503);
     if ([...host.peers.values()].some(p => p.route === route)) fail("occupied", 409);
     const peer = {
       id, nonce: token(), route, host, seen: now(), inbox: [], received: 0, seq: 0

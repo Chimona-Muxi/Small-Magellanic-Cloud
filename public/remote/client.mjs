@@ -19,7 +19,7 @@ export function readInvite(text, origin) {
   return { name, key };
 }
 
-export function connect(api, name, key, { update, state, end }) {
+export function connect(api, name, key, { update, state, end, resuming = false }) {
   const controller = new AbortController();
   const { signal } = controller;
   const id = randomId();
@@ -39,7 +39,16 @@ export function connect(api, name, key, { update, state, end }) {
   }
 
   function call(action, data) {
-    return retry(() => api(action, { id, ...data }, { signal }), signal, () => state("reconnecting"));
+    // A suspended tab can miss its leave request. Wait out the old lease
+    // without replacing any active visitor or replaying their input.
+    const waitForLease = resuming && action === "join";
+    return retry(async () => {
+      try { return await api(action, { id, ...data }, { signal }); }
+      catch (error) {
+        if (waitForLease && error.message === "occupied") throw Error("reconnecting");
+        throw error;
+      }
+    }, signal, () => state("reconnecting"), waitForLease ? 95000 : undefined);
   }
 
   async function transmit(message) {

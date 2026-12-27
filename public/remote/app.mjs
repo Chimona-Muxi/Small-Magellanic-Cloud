@@ -99,27 +99,76 @@ function renderGuest() {
   $("warning").hidden = guest.target !== "ChatGPT";
 }
 
+// Keep only the last admitted guest in this tab. Always negotiate a fresh
+// channel and let the host decide whether to admit the guest again.
+const guestSlot = "smc.remote.guest";
+let savedGuest, expiryTimer;
+function rememberGuest(value) {
+  clearTimeout(expiryTimer);
+  const remaining = value?.until - Date.now();
+  savedGuest = remaining > 0 && remaining <= 2 * 3600000 + 60000 ? value : null;
+  try {
+    if (savedGuest) sessionStorage.setItem(guestSlot, JSON.stringify(savedGuest));
+    else sessionStorage.removeItem(guestSlot);
+  } catch { /* Private browsing may only allow an in-memory shortcut. */ }
+  $("returnRoom").hidden = !savedGuest;
+  $("returnName").textContent = savedGuest ? savedGuest.name + " · " + time(savedGuest.until) : "";
+  if (savedGuest) expiryTimer = setTimeout(() => rememberGuest(null), remaining);
+}
+
+function restoreGuest() {
+  try {
+    const item = JSON.parse(sessionStorage.getItem(guestSlot));
+    if (!item) return rememberGuest(null);
+    const invite = readInvite(item.name + "\n" + item.key, location.origin);
+    rememberGuest({ ...invite, until: Number(item.until) });
+  } catch { rememberGuest(savedGuest); }
+}
+restoreGuest();
+window.addEventListener("pageshow", restoreGuest);
+$("forgetGuest").onclick = () => rememberGuest(null);
+$("returnGuest").onclick = () => {
+  if (savedGuest?.until > Date.now()) enter(savedGuest);
+  else rememberGuest(null);
+};
+
 function enter({ name, key }) {
+  const resuming = savedGuest?.key === key && savedGuest.name === name && savedGuest.until > Date.now();
   invitation = null;
   $("invite").value = "";
   view("guest");
   guest = { name, status: "starting" };
   renderGuest();
   client = connect(api, name, key, {
-    state: connectionState, end: reset,
+    state: connectionState, resuming,
+    end(reason) {
+      const same = savedGuest?.key === key && savedGuest.name === name;
+      const retryable = ["network", "reconnecting", "interrupted", "occupied"].includes(reason);
+      const reconnect = same && guest?.status === "active" && retryable && savedGuest.until > Date.now();
+      if (same && !retryable) rememberGuest(null);
+      reset(reason === "interrupted" ? "network" : reason);
+      if (reconnect) {
+        enter(savedGuest);
+        show("reconnecting");
+      }
+    },
     update(message) {
       const { status, target, until } = message;
       if (guest.status !== status) {
+        if (status === "active") rememberGuest({ name, key, until });
         guest = { name, status, target, until };
         renderGuest();
       }
-      if (message.focus) viewer.focusResult(message.focus);
+      if (message.focus) {
+        viewer.focusResult(message.focus);
+        files?.feedback?.(message.focus);
+      }
       if (message.image) {
         viewer.frame(message);
         if (target === "Share") receiver.start(message.offer);
         if (target === "Share" && message.transfer) {
           const { id, secret } = message.transfer;
-          updateFiles($("viewer"), { id, secret });
+          updateFiles($("viewer"), { id, secret, mac: message.domain === "Mac" });
         }
         $("viewer").hidden = false;
       }
@@ -144,7 +193,11 @@ function submitInvite(event) {
 }
 $("inviteForm").onsubmit = submitInvite;
 $("joinRoom").onclick = () => entry();
-$("leave").onclick = $("leaveHost").onclick = () => reset();
+$("leave").onclick = () => {
+  rememberGuest(null);
+  reset();
+};
+$("leaveHost").onclick = () => reset();
 $("back").onclick = () => {
   const backToHost = page === "launch";
   reset();

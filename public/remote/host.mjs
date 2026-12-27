@@ -112,7 +112,7 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
       const sending = new Set();
       while (!abort.signal.aborted && room.until > Date.now()) {
         if (peer.video?.live) {
-          if (Date.now() - lastSync > 20000) return drop(peer, "ended");
+          if (Date.now() - lastSync > 20000) return drop(peer, "interrupted");
           last = null;
           await delay(150);
           continue;
@@ -147,7 +147,7 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
           // ordered, then overlap uploads while the receiver is painting.
           if (push && peer.status === "active") {
             const task = published.catch(() => {
-              if (!abort.signal.aborted) drop(peer, "ended");
+              if (!abort.signal.aborted) drop(peer, "interrupted");
             }).finally(() => sending.delete(task));
             sending.add(task);
           } else await published;
@@ -161,7 +161,7 @@ export async function startHost({ api, code, name = "Mac", targets, open, update
         await delay(sharing ? (changed ? Math.max(0, 65 - (Date.now() - sentAt)) : 65) : 120);
       }
     } catch (error) {
-      if (!abort.signal.aborted) drop(peer, error.message === "network" ? "ended" : "failed");
+      if (!abort.signal.aborted) drop(peer, error.message === "network" ? "interrupted" : "failed");
     }
   }
 

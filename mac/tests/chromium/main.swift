@@ -60,9 +60,8 @@ Task { @MainActor in
 
       if ProcessInfo.processInfo.environment["SMC_SIBLING"] == "1" {
         guard let msg = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-              let kind = msg["type"] as? String,
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == input.pid else { exit(9) }
-        if kind != "click" && kind != "move" {
+              let kind = msg["type"] as? String else { exit(9) }
+        if kind != "click" && kind != "move" && NSWorkspace.shared.frontmostApplication?.processIdentifier == input.pid {
           let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, 0) as? [[String: Any]]
           let first = list?.first { $0[kCGWindowOwnerPID as String] as? Int32 == input.pid &&
             $0[kCGWindowLayer as String] as? Int == 0 && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 }

@@ -16,6 +16,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
     var web: WKWebView!
     var capture: Capture?
     var destination: WindowInput?
+    private var attachmentsAllowed = false
     private var backgroundAllowed = false
     var invitation = "", pending = "", approved = ""
     var session = UUID()
@@ -209,21 +210,33 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
             let mode = body["status"] as? String
             if pending != request || mode != "pending" { permissionTimer?.invalidate() }
             pending = mode == "pending" ? request : ""
-            if approved != request || mode == "idle" { destination?.clearEditor(); backgroundAllowed = false; approved = ""; preview.setPointer(nil) }
+            if approved != request || mode == "idle" { destination?.clearEditor(); destination?.clearAttachments(); attachmentsAllowed = false; backgroundAllowed = false; approved = ""; preview.setPointer(nil) }
             if mode == "idle" {
                 menu.button?.title = "■ 停止共享"
                 menu.button?.toolTip = nil
             }
             if !pending.isEmpty {
                 status.stringValue = "访客申请加入 · 后台模式允许点击、滚动和向选中的普通输入框写入文字"
-                buttons([("仅观看", #selector(watch)), ("前台操作", #selector(allow)), ("允许后台操作", #selector(allowBackground)), ("拒绝", #selector(deny)), ("停止共享", #selector(stop))])
+                var options = [("仅观看", #selector(watch)), ("前台操作", #selector(allow)), ("允许后台操作", #selector(allowBackground)), ("拒绝", #selector(deny)), ("停止共享", #selector(stop))]
+                if destination?.supportsAttachments == true {
+                    status.stringValue = "前台＋附件将允许访客粘贴文件，并覆盖本机剪贴板"
+                    options.insert(("前台＋附件", #selector(allowFiles)), at: 2)
+                }
+                buttons(options)
                 NSApp.requestUserAttention(.informationalRequest)
                 window.makeKeyAndOrderFront(nil)
             } else {
                 status.stringValue = mode == "idle" ? (lastClick.map { "访客已离开 · " + $0 } ?? "等待访客 · 复制邀请发给朋友") :
-                    approved.isEmpty ? "共享中 · 仅观看" : (backgroundAllowed ? "已授权 · 后台可点击、滚动和输入文字，回车限前台" : "已授权 · 切换应用暂停操作")
+                    approved.isEmpty ? "共享中 · 仅观看" : (backgroundAllowed ? "已授权 · 后台可点击、滚动和输入文字，手机发送需识别发送按钮" : "已授权 · 切换应用暂停操作")
                 buttons([("复制邀请", #selector(copyInvite)), ("停止共享", #selector(stop))])
             }
+        case "attachment":
+            guard attachmentsAllowed, !approved.isEmpty, approved == request,
+                  let name = body["name"] as? String, let content = body["content"] as? String else { return }
+            let ok = !reconnecting && Date() < expires && destination?.pasteAttachment(name: name, content: content) == true
+            lastAction = ok ? "已请求粘贴 · 请核对附件" : "附件暂停 · 请先点前台共享窗口的输入框"
+            status.stringValue = lastAction
+            invoke("macRoom.attachment(request, ok)", ["request": request, "ok": ok])
         case "input":
             guard !reconnecting, !approved.isEmpty, approved == request, Date() < expires,
                   let event = body["event"] as? [String: Any] else { return }
@@ -238,7 +251,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
                 (event["y"] as? Double).map { CGPoint(x: x, y: $0) }
             }
             if let point { preview.setPointer(point) }
-            let result = destination?.apply(event, background: backgroundAllowed) ?? .window
+            let result = destination?.apply(event, background: backgroundAllowed, attachments: attachmentsAllowed) ?? .window
             if !moving { actionRevision &+= 1 }
             if click { clickRevision &+= 1 }
             if click, let clickID = event["clickId"] as? Int {
@@ -255,16 +268,16 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
                         lastClick = lastAction
                         status.stringValue = lastAction
                     }
-                    invoke("macRoom.focus(request, clickID, editable)", ["request": request, "clickID": clickID, "editable": editable])
+                    invoke("macRoom.focus(request, clickID, editable, picker)", ["picker": result == .picker, "request": request, "clickID": clickID, "editable": editable])
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { checkFocus(true) }
             }
-            if click, let point { preview.setPointer(point, click: result == .delivered) }
+            if click, let point { preview.setPointer(point, click: result == .delivered || result == .picker) }
             if !moving {
                 feedbackUntil = now + 5
                 lastAction = (event["type"] as? String == "click" ? "点击" : "输入") + " · " + result.rawValue
                 if click || event["type"] as? String == "text" || event["type"] as? String == "key" { lastClick = lastAction }
-                menu.button?.title = result == .delivered ? "■ 停止共享" : "操作暂停 · ■ 停止共享"
+                menu.button?.title = result == .delivered || result == .picker ? "■ 停止共享" : "操作暂停 · ■ 停止共享"
                 menu.button?.toolTip = lastAction
             }
             if !moving {
@@ -299,7 +312,8 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
     }
     @objc func allow() { authorize(background: false) }
     @objc func allowBackground() { authorize(background: true) }
-    private func authorize(background: Bool) {
+    @objc func allowFiles() { authorize(background: false, files: true) }
+    private func authorize(background: Bool, files: Bool = false) {
         guard !pending.isEmpty, !reconnecting else { return }
         permissionTimer?.invalidate()
         guard AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) else {
@@ -315,6 +329,11 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         }
         lastClick = nil
         lastAction = "尚未收到点击或键盘操作"
+        if files && destination?.pinWindow() != true {
+            status.stringValue = "无法锁定共享窗口，请回到原桌面再授权"
+            return
+        }
+        attachmentsAllowed = files
         backgroundAllowed = background
         if background { destination?.pinWindow() }
         decide("interact")
@@ -329,7 +348,7 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         pending = ""
         approved = type == "interact" ? request : ""
         buttons([("停止共享", #selector(stop))])
-        invoke("await macRoom.decide(type, request)", ["type": type, "request": request])
+        invoke("await macRoom.decide(type, request, files)", ["files": attachmentsAllowed, "type": type, "request": request])
     }
     @objc func menuAction() {
         if capture != nil { stop() } else { NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil) }
@@ -340,11 +359,13 @@ final class Host: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScrip
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
         let summary = started ? " · " + video + " · " + (lastClick ?? lastAction) : ""
         session = UUID()
+        attachmentsAllowed = false
         backgroundAllowed = false
         approved = ""; pending = ""; invitation = ""
         picking = false; started = false
         capture?.stop()
         capture = nil
+        destination?.clearAttachments()
         destination = nil
         picker.isActive = false
         if clipboard == NSPasteboard.general.changeCount { NSPasteboard.general.clearContents() }

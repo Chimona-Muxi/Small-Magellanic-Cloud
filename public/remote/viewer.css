@@ -148,3 +148,6 @@ html:has(.stage.expanded), body:has(.stage.expanded) { overflow: hidden; overscr
   transform-origin: 2px 2px;
 }
 #viewer .guest-pointer.visible { display: block; }
+
+.remote .attachment-options:not([hidden]) { display: grid; gap: 4px; padding: 4px; }
+.remote .attachment-options button { min-height: 44px; text-align: start; padding: 0 14px; }

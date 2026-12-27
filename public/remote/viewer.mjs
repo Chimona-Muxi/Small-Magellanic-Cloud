@@ -98,6 +98,7 @@ export function createViewer(root, send, tr, painted) {
     send({ type: "click", ...p, clickId: ++clickId });
     // Mobile browsers need the tap itself to request keyboard focus.
     tapped = event.pointerType === "touch" ? p : null;
+    text.enterKeyHint = tapped && domain === "Mac" ? "send" : "enter";
     // Keep the WebKit keyboard request in the native touchend gesture.
     // Pointer-only devices can request focus immediately.
     if (tapped && touching) pendingFocus = clickId;
@@ -237,13 +238,19 @@ export function createViewer(root, send, tr, painted) {
   });
   text.addEventListener("input", e => {
     if (!typing() || composing || e.isComposing) return;
-    if (e.inputType === "deleteContentBackward" && !text.value) {
+    if (e.inputType === "insertLineBreak" || e.inputType === "insertParagraph") {
+      clearInput();
+      sendKey("Enter");
+    } else if (e.inputType === "deleteContentBackward" && !text.value) {
       send({ type: "key", key: "Backspace" });
       clearInput();
     } else commit();
   });
   function sendKey(key) {
-    // Insert a literal line break. A process-level Return can submit a draft.
+    if (key === "Enter" && tapped && domain === "Mac") {
+      send({ type: "key", key, submit: true });
+      return;
+    }
     if (key === "Enter" || key === "Shift+Enter") send({ type: "text", text: "\n" });
     else send({ type: "key", key });
   }
@@ -261,7 +268,8 @@ export function createViewer(root, send, tr, painted) {
         event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return;
     if (navigationKeys.has(event.key)) {
       event.preventDefault();
-      sendKey(event.key);
+      if (event.key === "Enter" && event.repeat) return;
+      sendKey(event.shiftKey && event.key === "Enter" ? "Shift+Enter" : event.key);
     } else if (event.currentTarget === screen && [...event.key].length === 1) {
       event.preventDefault();
       send({ type: "text", text: event.key });

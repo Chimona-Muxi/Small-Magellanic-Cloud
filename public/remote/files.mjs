@@ -72,7 +72,30 @@ export function attachFiles(root, api, transfer, tr) {
   const [label, save, dismiss] = incoming.children;
   let timer, status = "", percent, sending = false;
 
+  const folder = document.createElement("input");
+  const choices = document.createElement("div");
+  const pick = document.createElement("button"), directory = document.createElement("button");
+  if (transfer.mac) {
+    folder.type = "file";
+    folder.hidden = choices.hidden = true;
+    directory.hidden = !("webkitdirectory" in folder);
+    folder.webkitdirectory = true;
+    choices.className = "attachment-options";
+    pick.type = directory.type = "button";
+    choices.append(pick, directory);
+    panel.append(folder, choices);
+    pick.onclick = () => { choices.hidden = true; input.click(); };
+    directory.onclick = () => { choices.hidden = true; folder.click(); };
+    folder.onchange = () => send(Array.from(folder.files), true);
+    document.addEventListener("pointerdown", event => {
+      if (!panel.contains(event.target)) choices.hidden = true;
+    }, { signal });
+    attach.textContent = "+";
+  }
+
   function refresh() {
+    pick.textContent = tr("pickFile");
+    directory.textContent = tr("pickFolder");
     attach.title = tr("fileSend");
     attach.setAttribute("aria-label", attach.title);
     input.setAttribute("aria-label", attach.title);
@@ -90,22 +113,26 @@ export function attachFiles(root, api, transfer, tr) {
     clearTimeout(timer);
     if (key && value == null) timer = setTimeout(() => show(""), 4500);
   }
-  async function send(files) {
+  async function send(files, archive = false) {
     if (sending || !files.length) return;
-    if (files.length !== 1) return show("fileLimit");
+    if (!archive && files.length !== 1) return show("fileLimit");
     sending = attach.disabled = true;
     show("fileSending", 0);
     try {
-      await session.send(files[0], n => show("fileSending", n));
+      const source = archive ? await (await import("./folder.mjs")).zipFolder(files) : files[0];
+      await session.send(source, n => show("fileSending", n));
       show("fileSent");
     } catch (error) {
       show(error.message === "occupied" ? "fileBusy" : error.message === "fileLimit" ? "fileLimit" : "fileFailed");
     } finally {
       sending = attach.disabled = false;
-      input.value = "";
+      input.value = folder.value = "";
     }
   }
-  attach.onclick = () => input.click();
+  attach.onclick = () => {
+    if (transfer.mac) choices.hidden = !choices.hidden;
+    else input.click();
+  };
   input.onchange = () => send(input.files);
   for (const type of ["dragover", "drop"]) {
     window.addEventListener(type, event => {
@@ -198,9 +225,21 @@ export function attachFiles(root, api, transfer, tr) {
 
   refresh();
   window.addEventListener("smc:languagechange", refresh, { signal });
-  void listen();
+  if (!transfer.mac) void listen();
+  let lastPicker, lastReceipt;
   return {
     id: transfer.id,
+    feedback(result) {
+      if (!transfer.mac) return;
+      if (result.picker && lastPicker !== result.clickId) {
+        lastPicker = result.clickId;
+        choices.hidden = false;
+      }
+      if (result.receipt && lastReceipt !== result.receipt) {
+        lastReceipt = result.receipt;
+        show(result.attachment ? "checkAttachment" : "focusAttachment");
+      }
+    },
     close() {
       stop.abort();
       clearTimeout(timer);

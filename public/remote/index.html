@@ -40,6 +40,11 @@
         <h1 data-i18n="remote.title">屏幕共享</h1>
       </div>
       <div class="choices" id="choices">
+        <div class="panel return-room" id="returnRoom" hidden>
+          <strong id="returnName"></strong>
+          <button class="button primary" id="returnGuest" data-i18n="remote.returnGuest"></button>
+          <button class="button" id="forgetGuest" data-i18n="remote.forgetGuest"></button>
+        </div>
         <button class="panel choice" id="openRoom">
           <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="5" width="26" height="18" rx="3"/><path d="M16 23v5m-6 0h12M12 14h8m-4-4v8"/></svg>
           <strong data-i18n="remote.host">开房间</strong>

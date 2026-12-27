@@ -37,6 +37,7 @@ private func matches(_ window: AXUIElement, rect: CGRect) -> Bool {
 
 // A visitor never selects a PID, supplies a shortcut, or changes the focused window.
 enum InputResult: String {
+    case picker = "请在操控端选择附件"
     case delivered = "已提交操作"
     case permission = "系统未授权当前版本 · 请检查设备控制和数据访问"
     case background = "已暂停 · 请将共享 App 切到前台"
@@ -51,6 +52,7 @@ enum InputResult: String {
     case dialog = "已暂停 · 请先在本机处理弹窗"
     case covered = "点击位置有其他窗口遮挡"
     case field = "请点击可编辑的普通文本框"
+    case sendUnavailable = "无法确认发送按钮 · 请在共享画面中点发送"
     case unsupported = "此控件不接受该操作"
     case edge = "指针位于窗口边缘或标题栏"
 }
@@ -294,6 +296,53 @@ final class WindowInput {
         return AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success ? .delivered : .unsupported
     }
 
+    // Only search a compact composer containing this editor. Never synthesize
+    // a Return for a background application or retry a possibly delivered press.
+    private func submitDraft(_ field: AXUIElement, window: AXUIElement, box: CGRect) -> InputResult {
+        guard let draft = attribute(field, kAXValueAttribute) as? String,
+              !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .sendUnavailable }
+        let labels = ["send", "send message", "send prompt", "发送", "发送消息", "发送提示", "傳送", "傳送訊息"]
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.25
+        var group = field
+        var candidate: AXUIElement?
+        var remaining = 96
+        for _ in 0..<8 {
+            guard let parent = element(group, kAXParentAttribute), !CFEqual(parent, window),
+                  let bounds = frameOf(parent), bounds.intersects(box),
+                  bounds.height <= box.height + 170, bounds.width <= box.width + 320,
+                  let children = attribute(parent, kAXChildrenAttribute) as? [AXUIElement] else { break }
+            var stack = children.filter { !CFEqual($0, group) }
+            group = parent
+            while let node = stack.popLast() {
+                remaining -= 1
+                guard remaining >= 0, ProcessInfo.processInfo.systemUptime < deadline else { return .sendUnavailable }
+                let role = attribute(node, kAXRoleAttribute) as? String
+                if role == kAXTextAreaRole || role == kAXTextFieldRole { return .sendUnavailable }
+                if role == kAXButtonRole {
+                    let matchesLabel = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute].contains {
+                        guard let name = attribute(node, $0) as? String else { return false }
+                        return labels.contains(name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+                    }
+                    if matchesLabel {
+                        guard candidate == nil else { return .sendUnavailable }
+                        candidate = node
+                    }
+                } else if let nested = attribute(node, kAXChildrenAttribute) as? [AXUIElement] {
+                    stack.append(contentsOf: nested)
+                }
+            }
+            if candidate != nil { break }
+        }
+        guard let button = candidate, belongsToWindow(button, window),
+              let frame = frameOf(button), !frame.isEmpty, box.insetBy(dx: -145, dy: -100).intersects(frame),
+              attribute(button, kAXEnabledAttribute) as? Bool == true,
+              ordinaryWindow(window), editable(field, in: window),
+              attribute(field, kAXValueAttribute) as? String == draft else { return .sendUnavailable }
+        editRevision &+= 1
+        recentCaret = nil
+        return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success ? .delivered : .unsupported
+    }
+
     // Background input is field-specific. Never send a keyboard event to the
     // process or change the system clipboard when another app is in front.
     private func backgroundText(_ event: [String: Any], rect: CGRect) -> InputResult {
@@ -303,6 +352,9 @@ final class WindowInput {
               editable(editor, in: window), let box = frameOf(editor), box.intersects(rect) else { return .field }
         if event["type"] as? String == "text", let text = event["text"] as? String {
             return insert(text, into: editor)
+        }
+        if event["type"] as? String == "key", event["key"] as? String == "Enter", event["submit"] as? Bool == true {
+            return submitDraft(editor, window: window, box: box)
         }
         guard event["key"] as? String == "Backspace" else { return .background }
         if attribute(editor, "ChromeAXNodeId") != nil { return replaceSelection("", in: editor, backward: true) }
@@ -409,7 +461,94 @@ final class WindowInput {
         return .unsupported
     }
 
-    func apply(_ event: [String: Any], background: Bool = false) -> InputResult {
+    private var attachmentFolders = Set<URL>()
+    private var pasteRevision: Int?
+
+    func clearAttachments() {
+        if let pasteRevision, NSPasteboard.general.changeCount == pasteRevision {
+            NSPasteboard.general.clearContents()
+        }
+        pasteRevision = nil
+        for folder in attachmentFolders { try? FileManager.default.removeItem(at: folder) }
+        attachmentFolders.removeAll()
+    }
+
+    var supportsAttachments: Bool {
+        guard let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { return false }
+        return ["com.openai.chat", "com.openai.codex"].contains(bundle.lowercased())
+    }
+
+    private func attachmentButton(_ hit: AXUIElement) -> Bool {
+        var node = hit
+        for _ in 0..<5 {
+            let role = attribute(node, kAXRoleAttribute) as? String ?? ""
+            if [kAXButtonRole, kAXPopUpButtonRole, kAXMenuItemRole].contains(role) {
+                for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute] {
+                    let label = (attribute(node, key) as? String ?? "").lowercased()
+                        .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "….")))
+                    if ["+", "添加文件", "文件和文件夹", "添加文件和文件夹", "添加照片和文件", "添加照片与文件",
+                        "添加附件", "上传文件", "添加文件和工具", "add files", "files and folders",
+                        "add files and folders", "add photos and files", "attach files", "add attachments",
+                        "add files and tools", "upload file"].contains(label) { return true }
+                }
+            }
+            guard let parent = element(node, kAXParentAttribute) else { break }
+            node = parent
+        }
+        return false
+    }
+
+    // Only the native receiver can request this fixed action. Never accept a
+    // path, key combination or destination from an input event.
+    func pasteAttachment(name: String, content: String) -> Bool {
+        guard attachmentFolders.count < 10, supportsAttachments, AXIsProcessTrusted(), !name.isEmpty, !name.hasPrefix("."),
+              name.utf8.count <= 255, !name.contains("/"), !name.contains("\\"), !name.contains(":"),
+              content.utf8.count <= 13981016, let bytes = Data(base64Encoded: content),
+              (1...10485760).contains(bytes.count), let pinned else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.12)
+        func composer() -> AXUIElement? {
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  let list = visibleWindows(), let rect = sharedBounds(in: list, id: id, pid: pid),
+                  let window = element(app, kAXFocusedWindowAttribute), CFEqual(window, pinned),
+                  ordinaryWindow(window), matches(window, rect: rect),
+                  let field = element(app, kAXFocusedUIElementAttribute), editable(field, in: window),
+                  attribute(field, kAXSubroleAttribute) as? String != "AXSearchField",
+                  let box = frameOf(field), topWindow(at: CGPoint(x: box.midX, y: box.midY), in: list) == id
+            else { return nil }
+            return field
+        }
+        guard let field = composer(), let down = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: false) else { return false }
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let file = folder.appendingPathComponent(name)
+        do {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            try bytes.write(to: file, options: .withoutOverwriting)
+        } catch { try? manager.removeItem(at: folder); return false }
+        attachmentFolders.insert(folder)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 300) { [weak self] in
+            if self?.attachmentFolders.remove(folder) != nil { try? manager.removeItem(at: folder) }
+        }
+        guard let current = composer(), CFEqual(current, field) else { return false }
+        let board = NSPasteboard.general
+        board.clearContents()
+        guard board.writeObjects([file as NSURL]) else { return false }
+        let revision = board.changeCount
+        pasteRevision = revision
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            if board.changeCount == revision { board.clearContents() }
+        }
+        guard let final = composer(), CFEqual(final, field), board.changeCount == revision else { return false }
+        for key in [down, up] {
+            key.flags = .maskCommand
+            key.postToPid(pid)
+        }
+        return true
+    }
+
+    func apply(_ event: [String: Any], background: Bool = false, attachments: Bool = false) -> InputResult {
         if event["type"] as? String == "click" { clearEditor() }
         guard AXIsProcessTrusted() else { return .permission }
         let active = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
@@ -420,7 +559,8 @@ final class WindowInput {
         if keyboard && !active && (!background || editor == nil) { return .background }
         guard let list = visibleWindows() else { return .unavailable }
         let direct = type == "text" || (type == "key" && event["key"] as? String == "Backspace")
-        let crossSpace = background && (!keyboard || !active || direct)
+        let submit = type == "key" && event["key"] as? String == "Enter" && event["submit"] as? Bool == true
+        let crossSpace = background && (!keyboard || !active || direct || submit)
         guard let (rect, elsewhere) = locate(list, allowOtherSpace: crossSpace) else { return .window }
         guard abs(rect.width - size.width) < 2, abs(rect.height - size.height) < 2 else { return .resized }
         let app = AXUIElementCreateApplication(pid)
@@ -435,6 +575,9 @@ final class WindowInput {
             let front = list.first { $0[kCGWindowOwnerPID as String] as? Int32 == pid &&
                 $0[kCGWindowLayer as String] as? Int == 0 && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 }
             let isFront = front?[kCGWindowNumber as String] as? UInt32 == id
+            if background && submit && (!isFront || elsewhere) {
+                return backgroundText(event, rect: rect)
+            }
             guard isFront || (direct && pinned != nil) else { return .otherWindow }
             guard let focused = element(app, kAXFocusedWindowAttribute), matches(focused, rect: rect) else { return .focus }
             if !isFront {
@@ -522,6 +665,7 @@ final class WindowInput {
               latest == rect, otherSpace == elsewhere else { return .changed }
         guard unobstructed(current) else { return .covered }
         if type == "click" {
+            if attachments && !behind && supportsAttachments && attachmentButton(hit) { return .picker }
             editor = editorAt(hit, window: window)
             if behind, let editor {
                 if attribute(editor, "ChromeAXNodeId") != nil {

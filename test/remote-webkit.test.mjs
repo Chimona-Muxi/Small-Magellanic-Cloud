@@ -33,6 +33,13 @@ for (const touch of [false, true]) test("WebKit direct input " + (touch ? "touch
   assert.ok(trace.some(([event, target, active]) => event === "focus" && target === "text" && active));
   if (touch) assert.ok(trace.findIndex(([event]) => event === "touchend") < trace.findIndex(([event]) => event === "focus"));
   assert.equal(await page.evaluate(() => document.activeElement.id), "text");
+  assert.equal(await page.locator("#text").getAttribute("enterkeyhint"), touch ? "send" : "enter");
+  await page.evaluate(() => {
+    const input = document.activeElement;
+    input.dispatchEvent(new CompositionEvent("compositionstart"));
+    input.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", isComposing:true}));
+    input.dispatchEvent(new CompositionEvent("compositionend"));
+  });
   await page.keyboard.type("hello");
   await page.keyboard.insertText("中文");
   await page.keyboard.press("Enter");
@@ -45,8 +52,9 @@ for (const touch of [false, true]) test("WebKit direct input " + (touch ? "touch
   await page.keyboard.press("Backspace");
   const input = await page.evaluate(() => received);
   assert.equal(input.filter(e => e.type === "click").length, 1);
-  assert.equal(input.filter(e => e.type === "text").map(e => e.text).join(""), "hello中文\n\n\n\n第二行");
-  assert.deepEqual(input.filter(e => e.type === "key").map(e => e.key), ["Backspace"]);
+  assert.equal(input.filter(e => e.type === "text").map(e => e.text).join(""), touch ? "hello中文\n第二行" : "hello中文\n\n\n\n第二行");
+  assert.deepEqual(input.filter(e => e.type === "key").map(e => e.key), touch ? ["Enter","Enter","Enter","Backspace"] : ["Backspace"]);
+  assert.ok(input.filter(e => e.key === "Enter").every(e => e.submit === true));
   assert.equal(input.at(-1).key, "Backspace");
   await click();
   await page.evaluate(() => viewerTest.focusResult({ clickId: 1, editable: false }));

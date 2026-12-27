@@ -62,3 +62,16 @@ test("files travel both ways with encrypted chunks, bounded size and no paths", 
   await guest.send(second, noop);
   await (await host.wait()).dismiss();
 });
+
+test("folder uploads preserve UTF-8 relative paths and reject traversal and oversize input", async () => {
+  const { zipFolder } = await import("../public/remote/folder.mjs");
+  const entry = path => Object.assign(new File(["abc"], "a.txt"), { webkitRelativePath: path });
+  const zip = await zipFolder([entry("资料/a.txt"), entry("资料/b/a.txt")]);
+  assert.equal(zip.name, "资料.zip");
+  const data = Buffer.from(await zip.arrayBuffer());
+  assert.equal(data.readUInt32LE(14), 0x352441c2);
+  assert.ok(data.includes(Buffer.from("资料/b/a.txt")));
+  assert.equal(data.readUInt16LE(data.length - 12), 2);
+  await assert.rejects(zipFolder([entry("资料/../a.txt")]), /fileFailed/);
+  await assert.rejects(zipFolder([{ webkitRelativePath: "root/large", size: maxFileSize }]), /fileLimit/);
+});
